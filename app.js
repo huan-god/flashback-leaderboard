@@ -1676,6 +1676,8 @@ function deriveFlashbackLeaderboardFromApproved(subsRows, profilesRows, stagesRo
         const dominated = items.some((b) =>
           b.chars && b.chars.length < a.chars.length && b.chars.every((ch) => a.charSet.has(ch))
         );
+        if (dominated) continue;
+      }
       let agg = survivorsBySubId.get(a.row.id);
       if (!agg) {
         agg = { row: a.row, stage: a.stage, version: a.version, slotSets: a.displayTeam.map((val) => new Set([val])) };
