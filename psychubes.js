@@ -1,4 +1,4 @@
-// 《重返未来：1999》全心相图鉴索引（涵盖 1.0 至 4.1 亚特兰蒂斯谋杀案共 122 张可装备心相）
+// 《重返未来：1999》全心相图鉴索引（涵盖 1.0 至 4.2 荒野或仙境共 126 张可装备心相）
 // 资源来源于 UTTU / 灰机 Wiki / Fandom Wiki（含完整英文官方名称、主属性与定位标签）
 // 已全部本地化至 ./assets/psychubes/{id}.webp
 
@@ -39,6 +39,52 @@ const STAT_EN_MAP = {
 
 
 export const PSYCHUBES = [
+  {
+    "id": "1583",
+    "name": "柔软的誓言",
+    "en": "A Sapling's Resolve",
+    "star": 6,
+    "version": "4.2",
+    "stat": "生命值",
+    "statEn": "HP",
+    "tags": [
+      "生存",
+      "辅助"
+    ],
+    "tagsEn": [
+      "Survival",
+      "Support"
+    ],
+    "stats60": {
+      "atk": 360,
+      "hp": 3000,
+      "rDef": 160,
+      "mDef": 160
+    }
+  },
+  {
+    "id": "1582",
+    "name": "食梦者之梦",
+    "en": "The Dream-Eater's Dream",
+    "star": 6,
+    "version": "4.2",
+    "stat": "暴击创伤",
+    "statEn": "Critical DMG",
+    "tags": [
+      "暴击",
+      "辅助"
+    ],
+    "tagsEn": [
+      "Critical",
+      "Support"
+    ],
+    "stats60": {
+      "atk": 380,
+      "hp": 3000,
+      "rDef": 150,
+      "mDef": 150
+    }
+  },
   {
     "id": "1581",
     "name": "可食用谜题",
@@ -1745,6 +1791,52 @@ export const PSYCHUBES = [
       "hp": 2200,
       "rDef": 160,
       "mDef": 160
+    }
+  },
+  {
+    "id": "1454",
+    "name": "拾级所至",
+    "en": "Where the Stairs Lead",
+    "star": 5,
+    "version": "4.2",
+    "stat": "攻击力",
+    "statEn": "ATK",
+    "tags": [
+      "暴击",
+      "辅助"
+    ],
+    "tagsEn": [
+      "Critical",
+      "Support"
+    ],
+    "stats60": {
+      "atk": 340,
+      "hp": 2200,
+      "rDef": 120,
+      "mDef": 120
+    }
+  },
+  {
+    "id": "1453",
+    "name": "夜以继夜",
+    "en": "Night After Night",
+    "star": 5,
+    "version": "4.2",
+    "stat": "暴击率",
+    "statEn": "Critical Rate",
+    "tags": [
+      "攻击",
+      "暴击"
+    ],
+    "tagsEn": [
+      "ATK",
+      "Critical"
+    ],
+    "stats60": {
+      "atk": 260,
+      "hp": 2800,
+      "rDef": 140,
+      "mDef": 140
     }
   },
   {

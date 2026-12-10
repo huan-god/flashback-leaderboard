@@ -1,4 +1,4 @@
-// 《重返未来：1999》全角色档案（139 名角色立绘索引、官方灵感、星级、双语术语、首领档案与评级阶梯）
+// 《重返未来：1999》全角色档案（141 名角色立绘索引、官方灵感、星级、双语术语、首领档案与评级阶梯）
 // 立绘文件均已本地化至 ./assets/portraits/{id}.webp，确保离线与全球网络毫秒级稳定加载。
 
 import { getLang } from './i18n.js';
@@ -14,7 +14,7 @@ export const AFFLATUS_META = {
   unknown:      { label: '秘',   en: 'ARCANIST',     enLabel: 'Arcanist',       color: '#d8c5ae', ribbon: '#514136', border: '#8a6f59', icon: '' }
 };
 
-// 全角色主索引（涵盖 1.0 至 4.1 亚特兰蒂斯谋杀案全部 139 名神秘学家，官方英文名已按 Global / Fandom Wiki 核验）
+// 全角色主索引（涵盖 1.0 至 4.2 荒野或仙境全部 141 名神秘学家，官方英文名已按 Global / Fandom Wiki 核验）
 const CHARACTER_ROSTER = new Map([
   ["槲寄生", { id: 10001, aff: "plant", star: 6, en: "Druvis III" }],
   ["红弩箭", { id: 10002, aff: "star", star: 6, en: "Lilya" }],
@@ -154,7 +154,9 @@ const CHARACTER_ROSTER = new Map([
   ["格林杜尔", { id: 10137, aff: "beast", star: 4, en: "Glyndŵr" }],
   ["德雷克", { id: 10138, aff: "beast", star: 6, en: "Drake" }],
   ["佩施塔", { id: 10139, aff: "star", star: 6, en: "Perchta" }],
-  ["伊芙琳", { id: 10140, aff: "beast", star: 6, en: "Evelyn" }]
+  ["伊芙琳", { id: 10140, aff: "beast", star: 6, en: "Evelyn" }],
+  ["爱丝琳", { id: 10141, aff: "spirit", star: 6, en: "Aisling" }],
+  ["波泽蒂", { id: 10142, aff: "mineral", star: 5, en: "Bozzetto" }]
 ]);
 
 export const CHARACTER_LIST = [...CHARACTER_ROSTER.entries()]
@@ -272,6 +274,10 @@ const CHARACTER_ALIASES = new Map([
   ["perch", "佩施塔"],
   ["eve", "伊芙琳"],
   ["ev", "伊芙琳"],
+  ["aisling", "爱丝琳"],
+  ["ais", "爱丝琳"],
+  ["bozzetto", "波泽蒂"],
+  ["bozz", "波泽蒂"],
   ["soth", "苏芙比"],
   ["spath", "可燃点"],
   ["spatho", "可燃点"],
@@ -951,11 +957,13 @@ export function resolveAfflatus(name) {
   return 'unknown';
 }
 
+const WIKI_42 = 'https://res1999.huijiwiki.com/wiki/%E9%AC%83%E6%AF%9B%E9%82%AE%E6%8A%A54.2';
 const WIKI_41 = 'https://res1999.huijiwiki.com/wiki/%E9%AC%83%E6%AF%9B%E9%82%AE%E6%8A%A54.1';
 const WIKI_MAIN = 'https://res1999.huijiwiki.com/wiki/%E9%AC%83%E6%AF%9B%E9%82%AE%E6%8A%A5';
 const WIKI_EN_MAIN = 'https://reverse1999.fandom.com/wiki/Mane%27s_Bulletin';
 
 const BOSS_ASSETS = new Map([
+  ["时代遗留物", {"cn":"时代遗留物","en":"Relics of the Era","version":"4.2","edition":"Collector's Edition","editionTagEn":"4.2 Collector's Edition","weakness":["mineral","spirit"],"tags":[],"tagsEn":[],"wiki":"https://res1999.huijiwiki.com/wiki/%E9%AC%83%E6%AF%9B%E9%82%AE%E6%8A%A54.2","wikiEn":"https://reverse1999.fandom.com/wiki/Mane%27s_Bulletin","thumb":"./assets/bosses/v4a2_boss1.webp","hero":"./assets/bosses/v4a2_boss1_wide.webp","pos":"50% 22%"}],
   ["神话的遗闻", {"cn":"神话的遗闻","en":"Eidolon of Avarice","version":"4.1","edition":"Collector's Edition","editionTagEn":"4.1 Collector's Edition","weakness":["star","plant"],"tags":["群体伤害","爆发伤害"],"tagsEn":["Mass DMG","Burst DMG"],"wiki":"https://res1999.huijiwiki.com/wiki/%E9%AC%83%E6%AF%9B%E9%82%AE%E6%8A%A54.1","wikiEn":"https://reverse1999.fandom.com/wiki/Mane%27s_Bulletin","thumb":"./assets/bosses/v4a1_boss1.webp","hero":"./assets/bosses/v4a1_boss1_wide.webp","pos":"50% 22%"}],
   ["思想的表观", {"cn":"思想的表观","en":"Manifestation of Thought","version":"4.1","edition":"Collector's Edition","editionTagEn":"4.1 Collector's Edition","weakness":["intellect","beast"],"tags":["护盾","额外行动"],"tagsEn":["Shield","Extra Action"],"wiki":"https://res1999.huijiwiki.com/wiki/%E9%AC%83%E6%AF%9B%E9%82%AE%E6%8A%A54.1","wikiEn":"https://reverse1999.fandom.com/wiki/Mane%27s_Bulletin","thumb":"./assets/bosses/v4a1_boss2.webp","hero":"./assets/bosses/v4a1_boss2_wide.webp","pos":"50% 24%"}],
   ["生命的饥馑", {"cn":"生命的饥馑","en":"Coveter of Eternity","version":"4.1","edition":"Collector's Edition","editionTagEn":"4.1 Collector's Edition","weakness":["mineral","spirit"],"tags":["仪式伤害","即时治疗"],"tagsEn":["Ultimate DMG","Instant Heal"],"wiki":"https://res1999.huijiwiki.com/wiki/%E9%AC%83%E6%AF%9B%E9%82%AE%E6%8A%A54.1","wikiEn":"https://reverse1999.fandom.com/wiki/Mane%27s_Bulletin","thumb":"./assets/bosses/v4a1_boss3.webp","hero":"./assets/bosses/v4a1_boss3_wide.webp","pos":"50% 18%"}],
@@ -1007,7 +1015,7 @@ export function resolveBossAsset(name, section = 'new') {
     weakness: [],
     tags: [],
     tagsEn: [],
-    wiki: section === 'new' ? WIKI_41 : WIKI_MAIN,
+    wiki: section === 'new' ? WIKI_42 : WIKI_MAIN,
     wikiEn: WIKI_EN_MAIN,
     thumb: '',
     hero: '',
@@ -1343,7 +1351,11 @@ export const CHARACTER_METADATA = {
   "格林杜尔":       { dmg: "reality", roles: ["sub-dps", "support", "extra-action"],            euphoria: false, version: "4.0" },
   "德雷克":         { dmg: "mental",  roles: ["sub-dps", "support", "lingering-glow"],          euphoria: false, version: "4.0" },
   "佩施塔":         { dmg: "reality", roles: ["heal", "sustain", "support", "pursuit"],         euphoria: false, version: "4.1" },
-  "伊芙琳":         { dmg: "reality", roles: ["dps", "ultimate"],                               euphoria: false, version: "4.1" }
+  "伊芙琳":         { dmg: "reality", roles: ["dps", "ultimate"],                               euphoria: false, version: "4.1" },
+
+  // 4.2
+  "爱丝琳":         { dmg: "reality", roles: ["support", "bloodtithe"],                             euphoria: false, version: "4.2" },
+  "波泽蒂":         { dmg: "reality", roles: ["dps", "bloodtithe"],                                 euphoria: false, version: "4.2" }
 };
 
 function formatDmgLabel(dmg, lang) {

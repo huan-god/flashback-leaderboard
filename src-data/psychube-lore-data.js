@@ -276,6 +276,18 @@ export const PSYCHUBE_LORE = {
     "subStatEn": "DMG Bonus +10%",
     "subStatZh": "创伤加成 +10%"
   },
+  "1453": {
+    "passiveEn": "When the carrier gains Moxie, increases Critical DMG by 1.4%–3% (up to 6 stacks, 4 rounds); when gaining [Pos Status] [Special], increases DMG Bonus by 0.4%–1.2% (up to 12 stacks, 4 rounds).",
+    "passiveZh": "记忆者获得激情时，暴击创伤提升 1.4%–3%（最多 6 层，持续 4 回合）；获得【状态增益】【特殊】时，创伤加成提升 0.4%–1.2%（最多 12 层，持续 4 回合）。",
+    "subStatEn": "Critical Rate +13%",
+    "subStatZh": "暴击率 +13%"
+  },
+  "1454": {
+    "passiveEn": "When attacking under [Stats Up] or [Pos Status], increases Critical DMG by 6%–12%; after any ally breaks the target's Afflatus Guard, increases DMG Dealt by 12%–24% for all allies.",
+    "passiveZh": "记忆者攻击时，若处于【属性提升】或【状态增益】，暴击创伤提升 6%–12%；任意己方击穿目标灵感耐受度后，使己方全体造成伤害提升 12%–24%。",
+    "subStatEn": "ATK +8%",
+    "subStatZh": "攻击力 +8%"
+  },
   "1501": {
     "passiveEn": "After casting an Ultimate, the carrier's next incantation gains Incantation Might +20%–40%.",
     "passiveZh": "释放至终的仪式后，记忆者下一次释放咒语的术法威力 +20%–40%。",
@@ -719,6 +731,18 @@ export const PSYCHUBE_LORE = {
     "passiveZh": "4.1 位移/仪式输出向心相：随友方触发位移机制大幅提升记忆者的攻击力、暴击创伤与至终的仪式爆发伤害。",
     "subStatEn": "ATK +10%",
     "subStatZh": "攻击力 +10%"
+  },
+  "1582": {
+    "passiveEn": "On entry, if the carrier is Spirit, increases self Max HP by 5%–15%; each time any ally takes DMG, increases their Critical DMG by 4%–6% at round end (up to 4 stacks, 3 rounds).",
+    "passiveZh": "进入战斗时若记忆者为灵灵感，自身最大生命提升 5%–15%；任意己方每受到一次伤害，回合结束时使其暴击创伤提升 4%–6%（最多 4 层，持续 3 回合）。",
+    "subStatEn": "Critical DMG +24%",
+    "subStatZh": "暴击创伤 +24%"
+  },
+  "1583": {
+    "passiveEn": "Full passive text pending 4.2 Phase 2 release.",
+    "passiveZh": "完整增幅被动待 4.2 下半实装后补充。",
+    "subStatEn": "HP +16%",
+    "subStatZh": "生命值 +16%"
   },
   "4103": {
     "passiveEn": "When attacked while below 50% HP, gains DMG Taken -10%–20%.",
