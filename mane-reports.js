@@ -199,7 +199,8 @@ export function rankManeCarryTotals(totals, section, edition, division, mapIds, 
 
   const mergedByChar = new Map();
   for (const row of totals || []) {
-    if (row.section !== section || row.edition !== edition || row.division !== division) continue;
+    if (row.section !== section || row.division !== division) continue;
+    if (edition !== null && edition !== undefined && row.edition !== edition) continue;
     const key = safeCanonicalCharacterKey(row.carry_name);
     let bucket = mergedByChar.get(key);
     if (!bucket) {

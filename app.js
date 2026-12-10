@@ -291,7 +291,6 @@ const state = {
 
   // Mane's Bulletin state
   maneSection: 'new',
-  maneTotalsEdition: '',
   maneDivision: 'zero',
   maneMapId: '',
   maneRoleMode: 'carry',  // 'carry' | 'member'
@@ -3960,7 +3959,7 @@ function renderManeDaily() {
   const yesterday = shiftBeijingDay(today, -1, lang);
   const selectedDate = getEffectiveDailyDate();
   const divLabels = divisionLabelsMap(lang);
-  const mapOptions = state.maneMaps.map((m) => [m.id, `${m.edition} · ${displayBossName(m.name, lang)}`]);
+  const mapOptions = state.maneMaps.map((m) => [m.id, displayBossName(m.name, lang)]);
   const offlineExportBtn = (isOfflineSandboxMode() && state.dataSource === 'offline')
     ? `<button type="button" class="paper-btn btn-export-offline" data-action="export-offline-excel">${esc(t('btnExportExcel', {}, lang))}</button>`
     : '';
@@ -4534,25 +4533,14 @@ function renderManeWorkspace() {
     </div>`;
 }
 
-function renderManeTotals(latestEdition, sectionMaps = []) {
+function renderManeTotals(_latestEdition, sectionMaps = []) {
   const lang = getLang();
   const isNew = state.maneSection === 'new';
-  const editions = isNew ? [...new Set(sectionMaps.map((m) => m.edition).filter(Boolean))] : [];
-  const activeEd = (state.maneTotalsEdition && editions.includes(state.maneTotalsEdition))
-    ? state.maneTotalsEdition
-    : (editions[0] || latestEdition);
-  const scopedMaps = isNew && activeEd ? sectionMaps.filter((m) => m.edition === activeEd) : sectionMaps;
-  const editionKey = isNew ? activeEd : '';
-  const totalMapsCount = scopedMaps.length;
-  const rows = rankManeCarryTotals(state.maneTotals, state.maneSection, editionKey, state.maneDivision, isNew ? scopedMaps.map((m) => m.id) : null, lang);
+  const totalMapsCount = sectionMaps.length;
+  const rows = rankManeCarryTotals(state.maneTotals, state.maneSection, isNew ? null : '', state.maneDivision, isNew ? sectionMaps.map((m) => m.id) : null, lang);
   const teamJoiner = isEn(lang) ? ', ' : '、';
   const offlineExportBtn = (isOfflineSandboxMode() && state.dataSource === 'offline')
     ? `<button type="button" class="paper-btn btn-export-offline" data-action="export-offline-excel">${esc(t('btnExportExcel', {}, lang))}</button>`
-    : '';
-  const editionToggleHtml = isNew && editions.length > 1
-    ? `<div class="segmented-toggle totals-edition-toggle" role="group" aria-label="${esc(t('fieldVersion', {}, lang))}">
-         ${editions.map((ed) => `<button type="button" class="seg-btn ${ed === activeEd ? 'active' : ''}" data-mane-totals-ed="${esc(ed)}"><span>v${esc(ed)}</span></button>`).join('')}
-       </div>`
     : '';
 
   const maxTotalNum = rows.length ? Math.max(1, Number(rows[0].total || 1n)) : 1;
@@ -4564,7 +4552,7 @@ function renderManeTotals(latestEdition, sectionMaps = []) {
           <div class="board-survey-tag"><span>${esc(t('totalsEyebrow', {}, lang))}</span></div>
           <div class="boss-headline-wrap">
             <h2>${esc(t('totalsTitle', {}, lang))}</h2>
-            <span class="boss-en-sub">${esc(localizeSection(state.maneSection, lang))}${activeEd ? ` · v${esc(activeEd)}` : ''}</span>
+            <span class="boss-en-sub">${esc(localizeSection(state.maneSection, lang))}</span>
           </div>
           <div class="paper-tag-row">
             <span class="paper-tag">${esc(localizeDivision(state.maneDivision, lang))}</span>
@@ -4573,7 +4561,6 @@ function renderManeTotals(latestEdition, sectionMaps = []) {
         </div>
         <div class="board-header-right">
           ${offlineExportBtn}
-          ${editionToggleHtml}
           <div class="segmented-toggle" style="min-width:210px">
             <button type="button" class="seg-btn ${state.maneDivision === 'zero' ? 'active' : ''}" data-mane-div="zero"><span>${esc(localizeDivision('zero', lang))}</span></button>
             <button type="button" class="seg-btn ${state.maneDivision === 'max' ? 'active' : ''}" data-mane-div="max"><span>${esc(localizeDivision('max', lang))}</span></button>
@@ -6250,7 +6237,7 @@ function maneMapChoices(maps, selected, lang = getLang()) {
   return SECTION_KEYS.map((sec) => {
     const group = maps.filter((m) => m.section === sec);
     if (!group.length) return '';
-    return `<optgroup label="${esc(localizeSection(sec, lang))}">${optionsHtml(group.map((m) => [m.id, `${m.edition} · ${displayBossName(m.name, lang)}`]), selected)}</optgroup>`;
+    return `<optgroup label="${esc(localizeSection(sec, lang))}">${optionsHtml(group.map((m) => [m.id, displayBossName(m.name, lang)]), selected)}</optgroup>`;
   }).join('');
 }
 
@@ -7919,11 +7906,6 @@ document.addEventListener('click', async (ev) => {
       state.maneCarry = '';
       state.maneSelectedAppraisal = -1;
       state.highlightRecordId = '';
-      render();
-      return;
-    }
-    if (btn.dataset.maneTotalsEd) {
-      state.maneTotalsEdition = btn.dataset.maneTotalsEd;
       render();
       return;
     }
