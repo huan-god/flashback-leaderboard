@@ -472,16 +472,16 @@ export function localizeStageName(stageOrName, lang = getLang()) {
 
 export function localizeIssueMeta(meta = globalThis.LEADERBOARD_CONFIG?.issueMeta, lang = getLang()) {
   const src = meta || {
-    version: '4.1',
-    title: '亚特兰蒂斯谋杀案',
-    titleEn: 'Murder on Atlantis',
-    period: '11/05 – 12/10',
-    periodEn: 'Nov 5 – Dec 10'
+    version: '4.2',
+    title: '荒野或仙境',
+    titleEn: 'The Waters and the Wild',
+    period: '12/10 – 01/21',
+    periodEn: 'Dec 10 – Jan 21'
   };
-  const version = String(src.version || '4.1');
+  const version = String(src.version || '4.2');
   if (isEn(lang)) {
-    const title = src.titleEn || 'Murder on Atlantis';
-    const period = src.periodEn || formatNumericRangeToEn(src.period || '11/05 – 12/10');
+    const title = src.titleEn || 'The Waters and the Wild';
+    const period = src.periodEn || formatNumericRangeToEn(src.period || '12/10 – 01/21');
     return {
       version,
       title,
@@ -489,8 +489,8 @@ export function localizeIssueMeta(meta = globalThis.LEADERBOARD_CONFIG?.issueMet
       fullLabel: `v${version.replace(/^v/i, '')} · ${title} (${period})`
     };
   }
-  const title = src.title || '亚特兰蒂斯谋杀案';
-  const period = src.period || '11/05 – 12/10';
+  const title = src.title || '荒野或仙境';
+  const period = src.period || '12/10 – 01/21';
   return {
     version,
     title,
