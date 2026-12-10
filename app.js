@@ -291,6 +291,7 @@ const state = {
 
   // Mane's Bulletin state
   maneSection: 'new',
+  maneTotalsEdition: '',
   maneDivision: 'zero',
   maneMapId: '',
   maneRoleMode: 'carry',  // 'carry' | 'member'
@@ -1783,12 +1784,7 @@ function saveLiveCache() {
 }
 
 function activeManeMaps(section = state.maneSection) {
-  const list = state.maneMaps.filter((m) => m.section === section);
-  if (section === 'new') {
-    const latestEdition = list[0]?.edition;
-    return latestEdition ? list.filter((m) => m.edition === latestEdition) : list;
-  }
-  return list;
+  return state.maneMaps.filter((m) => m.section === section);
 }
 
 function isMapOpen(map) {
@@ -4368,8 +4364,10 @@ function renderManeWorkspace() {
             ${maps.map((m, idx) => {
               const cnt = mapCounts.get(m.id) || 0;
               const peakRow = mapPeaks.get(m.id);
+              const mOpen = isMapOpen(m);
               const mArt = resolveBossAsset(m.name, state.maneSection);
               const mTitle = displayBossName(m.name, lang);
+              const verTag = m.edition ? `v${m.edition}` : (mArt.version ? `v${mArt.version}` : '');
               const affIconsHtml = (mArt.weakness || []).length
                 ? `<span class="dossier-aff-icons">${mArt.weakness.map((k) => {
                     const meta = AFFLATUS_META[k];
@@ -4377,10 +4375,10 @@ function renderManeWorkspace() {
                   }).join('')}</span>`
                 : '';
               const subText = m.opens_at
-                ? t('opensAt', { time: formatMonthDay(m.opens_at, lang) }, lang)
-                : (mArt.version ? `v${mArt.version}` : localizeSection('rerun', lang));
+                ? `${state.maneSection === 'new' && verTag ? `${verTag} · ` : ''}${t('opensAt', { time: formatMonthDay(m.opens_at, lang) }, lang)}`
+                : (verTag || localizeSection('rerun', lang));
               return `
-                <button type="button" class="dossier-item ${m.id === state.maneMapId ? 'active' : ''} ${mArt.thumb ? 'has-boss-bg' : ''}" data-mane-map="${esc(m.id)}" title="${esc(mTitle)} (${esc(formatEntries(cnt, lang))})">
+                <button type="button" class="dossier-item ${m.id === state.maneMapId ? 'active' : ''} ${!mOpen ? 'is-upcoming' : ''} ${mArt.thumb ? 'has-boss-bg' : ''}" data-mane-map="${esc(m.id)}" title="${esc(mTitle)} (${esc(mOpen ? formatEntries(cnt, lang) : L('Opening Soon', '待开放', lang))})">
                   ${mArt.thumb ? `<span class="dossier-boss-art" style="background-image:url('${esc(mArt.thumb)}');background-position:${esc(mArt.pos)}" aria-hidden="true"></span>` : ''}
                   <span class="survey-num-box" aria-hidden="true">${idx + 1}</span>
                   <span class="dossier-main">
@@ -4391,8 +4389,8 @@ function renderManeWorkspace() {
                     </span>
                   </span>
                   <span class="dossier-right-col">
-                    ${peakRow ? `<span class="dossier-peak-preview">${esc(formatCompactScore(peakRow.score, lang))}</span>` : ''}
-                    <span class="dossier-badge">${esc(formatEntries(cnt, lang))}</span>
+                    ${mOpen && peakRow ? `<span class="dossier-peak-preview">${esc(formatCompactScore(peakRow.score, lang))}</span>` : ''}
+                    <span class="dossier-badge">${esc(mOpen ? formatEntries(cnt, lang) : L('Soon', '待开放', lang))}</span>
                   </span>
                 </button>`;
             }).join('') || `<p class="sidebar-note">${esc(t('emptyTitleLoading', {}, lang))}</p>`}
@@ -4477,7 +4475,11 @@ function renderManeWorkspace() {
               ${bossSub ? `<span class="boss-en-sub">${esc(bossSub)}</span>` : ''}
             </div>
             <div class="boss-quick-glance">
-              <span class="glance-meta">${bossMech?.turns ? esc(formatRounds(bossMech.turns, lang)) : ''}${map?.opens_at ? ` · ${esc(t('opensAt', { time: formatMonthDay(map.opens_at, lang) }, lang))}` : ''}</span>
+              <span class="glance-meta">${esc([
+                state.maneSection === 'new' && map?.edition ? `v${map.edition}` : '',
+                bossMech?.turns ? formatRounds(bossMech.turns, lang) : '',
+                map?.opens_at ? t('opensAt', { time: formatMonthDay(map.opens_at, lang) }, lang) : ''
+              ].filter(Boolean).join(' · '))}</span>
               ${bossMech ? `<button type="button" class="mech-toggle-btn ${state.maneMechOpen ? 'active' : ''}" data-action="toggle-mane-mech" aria-expanded="${state.maneMechOpen}">${esc(state.maneMechOpen ? t('btnCollapseMech', {}, lang) : t('btnExpandMech', {}, lang))}</button>` : ''}
               ${bossWikiUrl ? `<a class="text-link-btn" href="${esc(bossWikiUrl)}" target="_blank" rel="noopener noreferrer">${esc(t('bossWikiLink', {}, lang))}</a>` : ''}
               ${state.maneCarry ? `<span class="glance-active-chip">${esc(state.maneRoleMode === 'carry' ? t('mainDpsLabel', {}, lang) : t('roleAnyMember', {}, lang))}: ${esc(charLabelByKey.get(state.maneCarry) || '')}</span>` : ''}
@@ -4520,8 +4522,8 @@ function renderManeWorkspace() {
              </div>`
           : `<div class="empty-state">
                <span class="empty-glyph">✦</span>
-               <h3>${esc(state.loading ? t('emptyTitleLoading', {}, lang) : (ranked.length ? t('emptyTitleFiltered', {}, lang) : t('emptyTitleEmpty', {}, lang)))}</h3>
-               <p>${esc(state.loading ? t('statusSyncing', {}, lang) : (ranked.length ? t('emptyDescFiltered', {}, lang) : t('emptyDescMane', {}, lang)))}</p>
+               <h3>${esc(state.loading ? t('emptyTitleLoading', {}, lang) : (ranked.length ? t('emptyTitleFiltered', {}, lang) : (map && !isMapOpen(map) ? L('Opening Soon', '暂未开放', lang) : t('emptyTitleEmpty', {}, lang))))}</h3>
+               <p>${esc(state.loading ? t('statusSyncing', {}, lang) : (ranked.length ? t('emptyDescFiltered', {}, lang) : (map && !isMapOpen(map) ? L(`Scheduled to open on ${formatDateTime(map.opens_at, lang)}. Submissions will unlock automatically.`, `预计于 ${formatDateTime(map.opens_at, lang)} 开放，届时将自动开启投稿。`, lang) : t('emptyDescMane', {}, lang))))}</p>
                ${ranked.length ? `<button type="button" class="outline-btn" data-action="reset-mane-filter">${esc(t('clearFilter', {}, lang))}</button>` : (state.connected && isMapOpen(map) ? `<button type="button" class="copper-btn" data-action="open-submit">${esc(t('emptyActionSubmit', {}, lang))}</button>` : '')}
              </div>`
         }
@@ -4534,12 +4536,23 @@ function renderManeWorkspace() {
 
 function renderManeTotals(latestEdition, sectionMaps = []) {
   const lang = getLang();
-  const editionKey = state.maneSection === 'new' ? latestEdition : '';
-  const totalMapsCount = sectionMaps.length;
-  const rows = rankManeCarryTotals(state.maneTotals, state.maneSection, editionKey, state.maneDivision, null, lang);
+  const isNew = state.maneSection === 'new';
+  const editions = isNew ? [...new Set(sectionMaps.map((m) => m.edition).filter(Boolean))] : [];
+  const activeEd = (state.maneTotalsEdition && editions.includes(state.maneTotalsEdition))
+    ? state.maneTotalsEdition
+    : (editions[0] || latestEdition);
+  const scopedMaps = isNew && activeEd ? sectionMaps.filter((m) => m.edition === activeEd) : sectionMaps;
+  const editionKey = isNew ? activeEd : '';
+  const totalMapsCount = scopedMaps.length;
+  const rows = rankManeCarryTotals(state.maneTotals, state.maneSection, editionKey, state.maneDivision, isNew ? scopedMaps.map((m) => m.id) : null, lang);
   const teamJoiner = isEn(lang) ? ', ' : '、';
   const offlineExportBtn = (isOfflineSandboxMode() && state.dataSource === 'offline')
     ? `<button type="button" class="paper-btn btn-export-offline" data-action="export-offline-excel">${esc(t('btnExportExcel', {}, lang))}</button>`
+    : '';
+  const editionToggleHtml = isNew && editions.length > 1
+    ? `<div class="segmented-toggle totals-edition-toggle" role="group" aria-label="${esc(t('fieldVersion', {}, lang))}">
+         ${editions.map((ed) => `<button type="button" class="seg-btn ${ed === activeEd ? 'active' : ''}" data-mane-totals-ed="${esc(ed)}"><span>v${esc(ed)}</span></button>`).join('')}
+       </div>`
     : '';
 
   const maxTotalNum = rows.length ? Math.max(1, Number(rows[0].total || 1n)) : 1;
@@ -4551,7 +4564,7 @@ function renderManeTotals(latestEdition, sectionMaps = []) {
           <div class="board-survey-tag"><span>${esc(t('totalsEyebrow', {}, lang))}</span></div>
           <div class="boss-headline-wrap">
             <h2>${esc(t('totalsTitle', {}, lang))}</h2>
-            <span class="boss-en-sub">${esc(localizeSection(state.maneSection, lang))}</span>
+            <span class="boss-en-sub">${esc(localizeSection(state.maneSection, lang))}${activeEd ? ` · v${esc(activeEd)}` : ''}</span>
           </div>
           <div class="paper-tag-row">
             <span class="paper-tag">${esc(localizeDivision(state.maneDivision, lang))}</span>
@@ -4560,6 +4573,7 @@ function renderManeTotals(latestEdition, sectionMaps = []) {
         </div>
         <div class="board-header-right">
           ${offlineExportBtn}
+          ${editionToggleHtml}
           <div class="segmented-toggle" style="min-width:210px">
             <button type="button" class="seg-btn ${state.maneDivision === 'zero' ? 'active' : ''}" data-mane-div="zero"><span>${esc(localizeDivision('zero', lang))}</span></button>
             <button type="button" class="seg-btn ${state.maneDivision === 'max' ? 'active' : ''}" data-mane-div="max"><span>${esc(localizeDivision('max', lang))}</span></button>
@@ -7905,6 +7919,11 @@ document.addEventListener('click', async (ev) => {
       state.maneCarry = '';
       state.maneSelectedAppraisal = -1;
       state.highlightRecordId = '';
+      render();
+      return;
+    }
+    if (btn.dataset.maneTotalsEd) {
+      state.maneTotalsEdition = btn.dataset.maneTotalsEd;
       render();
       return;
     }

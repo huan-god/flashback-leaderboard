@@ -1730,6 +1730,22 @@ body[data-mode="flashback"] .dossier-item.active {
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.46), inset 0 0 0 1px rgba(229, 186, 115, 0.2);
 }
 
+.dossier-item.is-upcoming {
+  border-style: dashed;
+  border-color: rgba(229, 186, 115, 0.28);
+  opacity: 0.86;
+}
+
+.dossier-item.is-upcoming .dossier-badge {
+  color: var(--gold);
+  border-color: rgba(229, 186, 115, 0.35);
+  background: rgba(229, 186, 115, 0.12);
+}
+
+.totals-edition-toggle {
+  min-width: 120px;
+}
+
 .survey-num-box {
   width: 22px;
   height: 22px;
