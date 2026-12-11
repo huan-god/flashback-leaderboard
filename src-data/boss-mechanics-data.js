@@ -1,6 +1,147 @@
 // Canonical bilingual Mane & Flashback mechanics (source for build-time lang-zh.json & lang-en.json split)
 export const MANE_BOSS_MECHANICS = new Map([
   [
+    "时代遗留物",
+    {
+      "turns": 15,
+      "nameEn": "Remains of the Era",
+      "modeTag": "4.2 鉴藏者特版 · 15 回合",
+      "modeTagEn": "4.2 Collector's Edition · 15 Rounds",
+      "battlefield": "荒野或仙境（3v4）",
+      "battlefieldEn": "The Waters and the Wild (3v4)",
+      "favoredText": "岩 / 灵 灵感角色攻击、双防、生命 +20%",
+      "favoredTextEn": "Mineral and Spirit Afflatus characters' ATK, Reality DEF, Mental DEF, and Max HP +20%",
+      "envRules": [
+        "我方治疗率 +40%；攻击后失去当前生命 10%（每名角色每回合最多触发 1 次）。",
+        "通用机制：达到 400 万 / 1000 万分时首领获 30% / 100% 暴击防御；击破[灵感耐受度]进入[灵感脆弱]后克制攻击可无视该暴防且克制倍率 +15%；单次受创不超过 100 段生命。"
+      ],
+      "envRulesEn": [
+        "[Ally]: Healing Done +40%; after attacking, loses 10% of current HP (up to once per round per ally).",
+        "Collector's Edition Rule: Reaching 4M / 10M score grants the boss Critical DEF +30% / +100%. Breaking [Afflatus Guard] into [Afflatus Vulnerable] allows Stronger Afflatus attacks to ignore this Critical DEF bonus and gain Stronger Afflatus DMG Multiplier +15%."
+      ],
+      "passives": [
+        {
+          "name": "完整性验证",
+          "desc": "主动攻击后自身获得 1 层[防护结构]（抗暴率 +5%，不可驱散、可叠加）；持有 ≥3 层[防护结构]时，回合末赋予我方 1 号位 1 层[支撑结构]（仪式威力 +10%，可叠加，释放至终的仪式后消耗）。"
+        },
+        {
+          "name": "可逆性验证",
+          "desc": "释放至终的仪式前，将我方持有的[支撑结构]全部转移至自身。"
+        },
+        {
+          "name": "创造性验证",
+          "desc": "攻击后额外造成目标当前生命 15% 的本源创伤。"
+        },
+        {
+          "name": "修筑加固 & 往日，驻留于此",
+          "desc": "技能 2 进入 1 回合[反击]（每回合至多反击 1 次，300% 精神创伤并赋予 2 层[支撑结构]）；至终的仪式全体 400% 精神创伤，若自身有 ≥5 层[防护结构]则追加 1 次 200% 倍率仪式攻击并清空[防护结构]。"
+        }
+      ],
+      "passivesEn": [
+        {
+          "name": "Integrity Verification",
+          "desc": "After actively attacking, gains 1 stack of [Protective Structure] (Critical Resist Rate +5%, Undispellable, Stackable). While holding at least 3 stacks, grants Slot 1 ally 1 stack of [Supporting Structure] (Ultimate Might +10%, Stackable, consumed after casting an Ultimate) at the end of the round."
+        },
+        {
+          "name": "Reversibility Verification",
+          "desc": "Before casting Ultimate, transfers all [Supporting Structure] stacks held by allies onto itself."
+        },
+        {
+          "name": "Creativity Verification",
+          "desc": "After attacking, deals additional Genesis DMG equal to 15% of the target's Current HP."
+        },
+        {
+          "name": "Reinforce & Yesterday Remains",
+          "desc": "Skill 2 enters [Counter] for 1 round (triggers once per round for 300% Mental DMG and applies 2 stacks of [Supporting Structure]). Ultimate deals 400% mass Mental DMG, and if holding at least 5 stacks of [Protective Structure], casts an extra 200% Ultimate attack and removes all [Protective Structure] stacks."
+        }
+      ],
+      "counterTips": [
+        "优先选用岩 / 灵薪血或高频治疗仪式队，借战场自扣 10% 当前生命与 +40% 治疗率叠满薪血，并在首领开大前及时用掉我方[支撑结构]防被[可逆性验证]夺走。",
+        "高分档注意 500 万 / 1 亿档[防护结构]附加的双防与 +20% 受创减免，以及 3000 万 / 7000 万档[修筑加固]强化反击与暴击防御 +50%，把握[灵感脆弱]破防窗口与清层后的输出期。"
+      ],
+      "counterTipsEn": [
+        "Prioritize Mineral or Spirit Bloodtithe / high-sustain Ultimate squads to capitalize on the -10% Current HP self-burn and Healing Done +40%, spending [Supporting Structure] stacks before the boss Ultimate steals them.",
+        "Watch out for Defense & +20% DMG Taken Reduction on [Protective Structure] at 5M / 100M, plus stronger [Reinforce] counterattacks and Critical DEF +50% at 30M / 70M — burst inside [Afflatus Vulnerable] windows or right after [Protective Structure] clears."
+      ],
+      "thresholds": [
+        {
+          "roman": "I",
+          "minScore": 5000000,
+          "score": "500万",
+          "desc": "[防护结构]新增效果：现实防御、精神防御 +5%"
+        },
+        {
+          "roman": "II",
+          "minScore": 10000000,
+          "score": "1000万",
+          "desc": "回合结束时，额外获得 1 点观测点"
+        },
+        {
+          "roman": "III",
+          "minScore": 30000000,
+          "score": "3000万",
+          "desc": "[修筑加固]的反击创伤倍率提高 100%"
+        },
+        {
+          "roman": "IV",
+          "minScore": 50000000,
+          "score": "5000万",
+          "desc": "至终的仪式创伤倍率提高 200%"
+        },
+        {
+          "roman": "V",
+          "minScore": 70000000,
+          "score": "7000万",
+          "desc": "[修筑加固]的反击攻击后，获得暴击防御 +50%（持续 2 回合）"
+        },
+        {
+          "roman": "VI",
+          "minScore": 100000000,
+          "score": "1亿",
+          "desc": "[防护结构]新增效果：受创减免 +20%"
+        }
+      ],
+      "thresholdsEn": [
+        {
+          "roman": "I",
+          "minScore": 5000000,
+          "score": "5M",
+          "desc": "[Protective Structure] gains an additional effect: Reality DEF and Mental DEF +5%."
+        },
+        {
+          "roman": "II",
+          "minScore": 10000000,
+          "score": "10M",
+          "desc": "At the end of the round, gains 1 extra Observation Point."
+        },
+        {
+          "roman": "III",
+          "minScore": 30000000,
+          "score": "30M",
+          "desc": "[Reinforce] Counterattack DMG Multiplier +100%."
+        },
+        {
+          "roman": "IV",
+          "minScore": 50000000,
+          "score": "50M",
+          "desc": "Ultimate DMG Multiplier +200%."
+        },
+        {
+          "roman": "V",
+          "minScore": 70000000,
+          "score": "70M",
+          "desc": "After [Reinforce] counterattacks, gains Critical DEF +50% for 2 rounds."
+        },
+        {
+          "roman": "VI",
+          "minScore": 100000000,
+          "score": "100M",
+          "desc": "[Protective Structure] gains an additional effect: DMG Taken Reduction +20%."
+        }
+      ]
+    }
+  ],
+  [
     "神话的遗闻",
     {
       "turns": 15,
@@ -1087,6 +1228,8 @@ export const MANE_BOSS_MECHANICS = new Map([
 MANE_BOSS_MECHANICS.set('生命的饥谨', MANE_BOSS_MECHANICS.get('生命的饥馑'));
 
 export const MANE_BOSS_EN_TO_CN = new Map([
+  ["remains of the era", "时代遗留物"],
+  ["relics of the era", "时代遗留物"],
   ["eidolon of avarice", "神话的遗闻"],
   ["whisper of myth", "神话的遗闻"],
   ["manifestation of thought", "思想的表观"],
@@ -1107,8 +1250,134 @@ export const MANE_BOSS_EN_TO_CN = new Map([
   ["distortion of faith", "信仰的移位"]
 ]);
 
-// 焦点闪回 4.1（第 7 期）关卡机制（按 stage_no 或中英文名称匹配）
+// 焦点闪回 4.2（第 8 期）& 4.1（第 7 期）关卡机制（按关键词优先匹配，避免跨期关卡号或共词碰撞）
 export const FLASHBACK_STAGE_MECHANICS = [
+  {
+    "match": [
+      "薪血",
+      "bloodtithe",
+      "虔诚的追随者",
+      "devout follower",
+      "devout believer"
+    ],
+    "stageNo": 1,
+    "code": "PT-I",
+    "nameCn": "第一关 · 薪血 / 术具",
+    "nameEn": "Stage 1 · Bloodtithe / Conduit",
+    "modeTag": "4.2 第 8 期 · 0–6 回合社区速通",
+    "modeTagEn": "4.2 Cycle 8 · 0–6 Round Community Speedrun",
+    "enemies": "虔诚的追随者（1577 万）× 3",
+    "enemiesEn": "Devout Follower (15.77M) × 3",
+    "envRules": [
+      "敌方前 4 回合最终受创 -30%；第 10 / 15 回合起我方最终增伤 +15% / +30%；受到克制攻击降低[灵感耐受度]，归零扣除大量生命后重置。",
+      "推荐增幅：【灵血交易】1 号位为灵时全队生命 +5%、回合初失去 10% 当前生命；【交感递升】4 号位为岩全队攻 +10%、为星手牌上限 +1；【破势增幅】破[灵感耐受度]增伤 +30%（2 回合）。"
+    ],
+    "envRulesEn": [
+      "Enemies take Final DMG Taken -30% for the first 4 rounds. Allies gain Final DMG Bonus +15% / +30% starting Round 10 / 15. Stronger Afflatus attacks reduce [Afflatus Guard], deducting heavy HP before resetting upon break.",
+      "Recommended Buffs: [Spirit-Blood Pact] grants all allies Max HP +5% and loses 10% Current HP at round start if Slot 1 is Spirit; [Sympathetic Resonance] grants ATK +10% if Slot 4 is Mineral or Spelldock limit +1 if Star; [Guard Break Boost] grants DMG Bonus +30% for 2 rounds after breaking [Afflatus Guard]."
+    ],
+    "passives": [
+      {
+        "name": "激情礼赞",
+        "desc": "每名虔诚的追随者回合结束时自身激情 +1；若激情满，立即消耗 5 点激情释放 1 次至终的仪式。"
+      },
+      {
+        "name": "腐蚀与鼓舞",
+        "desc": "单体技能[低沉的吟哦]附加 1 回合[腐蚀]（回合末扣当前生命 10% 本源伤）；群攻技能[高亢的歌咏]赋予自身 1 层[鼓舞]（2 回合，回合初激情 +1）。"
+      },
+      {
+        "name": "群体仪式与单体续航",
+        "desc": "至终的仪式[虔诚的赞颂]对全体造成 280% 精神创伤，并使生命最低的友方单体回复攻击 × 60% 生命。"
+      }
+    ],
+    "passivesEn": [
+      {
+        "name": "Hymn of Moxie",
+        "desc": "Each Devout Follower gains Moxie +1 at the end of the round; if Moxie is full, immediately consumes 5 Moxie to cast an Ultimate."
+      },
+      {
+        "name": "Corrosion & Inspire",
+        "desc": "1-target Skill [Low Chant] inflicts [Corrode] for 1 round (10% Current HP Genesis DMG at round end); Mass Skill [High Anthem] grants self 1 stack of [Inspire] for 2 rounds (Moxie +1 at round start)."
+      },
+      {
+        "name": "Mass Ultimate & Lowest-HP Heal",
+        "desc": "Ultimate [Devout Praise] deals 280% mass Mental DMG and heals the lowest-HP enemy ally for 60% of the caster's ATK."
+      }
+    ],
+    "counterTips": [
+      "优先选用灵 / 岩薪血或术具群体输出队：1 号位放灵灵感主 C 触发【灵血交易】自损血加速薪血循环，或 4 号位放岩 / 星辅助吃满【交感递升】。",
+      "3 名敌人每回合自动 +1 激情且带[鼓舞]叠激情，建议群体同步压血并搭配减激情 / 控场避免多只连发大招互相抬血。"
+    ],
+    "counterTipsEn": [
+      "Run Spirit / Mineral Bloodtithe or Conduit mass-DMG teams: place a Spirit carry in Slot 1 to trigger [Spirit-Blood Pact] HP loss for faster Bloodtithe cycling, or a Mineral/Star support in Slot 4 for [Sympathetic Resonance].",
+      "All 3 enemies gain passive Moxie each round plus [Inspire] stacks — cleave them evenly or weave Moxie reduction / control to prevent back-to-back Ultimates healing the lowest-HP ally."
+    ]
+  },
+  {
+    "match": [
+      "中毒",
+      "启示",
+      "poison",
+      "inspiration",
+      "impromptu",
+      "失控的模型",
+      "共振回声石",
+      "runaway model",
+      "echo stone"
+    ],
+    "stageNo": 2,
+    "code": "PT-II",
+    "nameCn": "第二关 · 中毒 / 启示",
+    "nameEn": "Stage 2 · Poison / Inspiration",
+    "modeTag": "4.2 第 8 期 · 0–6 回合社区速通",
+    "modeTagEn": "4.2 Cycle 8 · 0–6 Round Community Speedrun",
+    "enemies": "失控的模型（2023 万）+ 共振回声石（794 万）× 2",
+    "enemiesEn": "The Runaway Model (20.23M) + Resonant Echo Stones (7.94M) × 2",
+    "envRules": [
+      "敌方前 4 回合最终受创 -30%；第 10 / 15 回合起我方最终增伤 +15% / +30%；受到克制攻击降低[灵感耐受度]，归零扣除大量生命后重置。",
+      "推荐增幅：【异常侵蚀】敌方每持有 3 个[状态异常]受到本源创伤 +15%（至多 +60%）；【微光同频】木 / 星角色 ≥ 2 / 4 人时全队获[创伤加成提升 Ⅰ / Ⅲ]；【破势增幅】破[灵感耐受度]增伤 +30%（2 回合）。"
+    ],
+    "envRulesEn": [
+      "Enemies take Final DMG Taken -30% for the first 4 rounds. Allies gain Final DMG Bonus +15% / +30% starting Round 10 / 15. Stronger Afflatus attacks reduce [Afflatus Guard], deducting heavy HP before resetting upon break.",
+      "Recommended Buffs: [Status Erosion] increases enemies' Genesis DMG Taken by +15% per 3 [Stats Down] / debuffs held (up to +60%); [Glimmer Sync] grants all allies [DMG Bonus Up I / III] with at least 2 / 4 Plant or Star allies; [Guard Break Boost] grants DMG Bonus +30% for 2 rounds after breaking [Afflatus Guard]."
+    ],
+    "passives": [
+      {
+        "name": "剥蚀（全员共有）",
+        "desc": "敌人失去所有[坚固]（受创减免 +25%/层）时陷入[易碎]状态（受创减免 -30%、暴击防御 -30%）。"
+      },
+      {
+        "name": "硬碰硬与坍塌之刻",
+        "desc": "失控的模型[硬碰硬]进入自我反制（受击反弹攻击 × 50%/75% 本源伤，2/3 回合）并获 2 层[坚固]；仪式[坍塌之刻]在持[坚固]时额外 +100% 倍率并附[重伤]（受治疗 -50%）。"
+      },
+      {
+        "name": "互为支撑与脆弱压制",
+        "desc": "共振回声石[互为支撑]为友方全体叠 1 层[坚固]（生命低于 50%/70% 额外 +1 层）；[坠石]与[回声威吓]均附加全体[脆弱]（受创减免 -50%）。"
+      }
+    ],
+    "passivesEn": [
+      {
+        "name": "Erosion (Shared)",
+        "desc": "Whenever an enemy loses all [Sturdiness] stacks (DMG Taken Reduction +25% per stack), it becomes afflicted with [Fragile] (DMG Taken Reduction -30%, Critical DEF -30%)."
+      },
+      {
+        "name": "Head-On & Moment of Collapse",
+        "desc": "The Runaway Model's [Head-On] enters Counter (reflects 50%/75% ATK Genesis DMG when attacked for 2/3 rounds) and grants 2 stacks of [Sturdiness]; Ultimate [Moment of Collapse] deals +100% extra Mental DMG while holding [Sturdiness] and inflicts [Wound] (Healing Taken -50%)."
+      },
+      {
+        "name": "Mutual Support & Vulnerability",
+        "desc": "Resonant Echo Stones' [Mutual Support] grants all enemy allies 1 stack of [Sturdiness] (+1 extra stack below 50%/70% HP); mass skills [Falling Stones] and [Echoing Threat] inflict [Vulnerability] (DMG Taken Reduction -50%)."
+      }
+    ],
+    "counterTips": [
+      "优先选用木 / 星中毒队或启示高频队：中毒队叠满异常吃【异常侵蚀】最高 +60% 本源易伤无视减伤；启示 / 多段攻击可快速消耗[坚固]触发[剥蚀]的[易碎]窗口。",
+      "留意失控的模型[硬碰硬]反伤与全体[脆弱]叠加，尽早收割共振回声石断掉[坚固]补给，并在[重伤]前稳住治疗与驱散。"
+    ],
+    "counterTipsEn": [
+      "Run Plant / Star Poison or high-hit Impromptu teams: Poison exploits [Status Erosion] (+60% Genesis DMG Taken max, bypassing DMG Taken Reduction), while multi-hit Impromptu strips [Sturdiness] to trigger [Erosion] [Fragile] windows.",
+      "Watch out for [Head-On] Genesis counter-damage stacked with mass [Vulnerability]; clear Resonant Echo Stones early to cut off [Sturdiness] supply and maintain sustain/cleanse before [Wound]."
+    ]
+  },
   {
     "match": [
       "洞知",
@@ -1116,15 +1385,14 @@ export const FLASHBACK_STAGE_MECHANICS = [
       "pursuit",
       "extra action",
       "charybdis",
-      "hippocampus",
-      "pt-i"
+      "hippocampus"
     ],
     "stageNo": 1,
     "code": "PT-I",
     "nameCn": "第一关 · 洞知 / 额外行动",
     "nameEn": "Stage 1 · Pursuit / Extra Action",
-    "modeTag": "4.1 第 7 期 · 0–6 回合社区速通",
-    "modeTagEn": "4.1 Cycle 7 · 0–6 Round Community Speedrun",
+    "modeTag": "4.2 第 8 期 · 4.1 第 7 期 · 0–6 回合社区速通",
+    "modeTagEn": "4.2 Cycle 8 · 4.1 Cycle 7 · 0–6 Round Community Speedrun",
     "enemies": "马头鱼尾兽（1411 万）+ 卡律布狄斯（1611 万）",
     "enemiesEn": "Hippocampus (14.11M) + Charybdis (16.11M)",
     "envRules": [
@@ -1179,8 +1447,7 @@ export const FLASHBACK_STAGE_MECHANICS = [
       "lingering glow",
       "afterglow",
       "scylla",
-      "wild scylla",
-      "pt-ii"
+      "wild scylla"
     ],
     "stageNo": 2,
     "code": "PT-II",
@@ -1243,8 +1510,7 @@ export const FLASHBACK_STAGE_MECHANICS = [
       "golden-fleeced",
       "golden fleece",
       "ram",
-      "eclipse bat",
-      "pt-iii"
+      "eclipse bat"
     ],
     "stageNo": 3,
     "code": "PT-III",

@@ -1790,6 +1790,10 @@ function isMapOpen(map) {
   return Boolean(map) && (!map.opens_at || Date.parse(map.opens_at) <= Date.now());
 }
 
+function isVersionOpen(ver) {
+  return Boolean(ver) && (!ver.opens_at || Date.parse(ver.opens_at) <= Date.now());
+}
+
 function standardStages(versionId) {
   return state.fbStages
     .filter((s) => s.version_id === versionId)
@@ -2030,7 +2034,7 @@ async function ensureDataSlice(sliceName, { force = false, silentRender = false 
       loadedSlices.maneDaily = true;
     } else if (sliceName === 'fbCore') {
       const [fbVersionsRaw, fbStages, fbArchives, fbSubmissionsRaw, fbProfiles] = await Promise.all([
-        retryTransient(() => restFetchJson('versions?select=id%2Ccode%2Clabel%2Ccreated_at%2Carchived_at')),
+        retryTransient(() => restFetchJson('versions?select=id%2Ccode%2Clabel%2Ccreated_at%2Carchived_at%2Copens_at')),
         retryTransient(() => restFetchJson('stages?select=id%2Cversion_id%2Cstage_no%2Cname%2Cchallenge_id')),
         retryTransient(() => restFetchJson('historical_records?select=id%2Cstage_id%2Cgroup_code%2Cdisplay_order%2Ccarry_names%2Clineup_label%2Ccredited_player')),
         restLoadPages(
@@ -2594,7 +2598,8 @@ function renderChrome() {
   }
 
   const canSubmitMane = state.connected && state.maneMaps.some(isMapOpen);
-  const canSubmitFb = state.connected && state.fbStages.length > 0;
+  const openFbVersionIds = new Set(state.fbVersions.filter(isVersionOpen).map((v) => v.id));
+  const canSubmitFb = state.connected && state.fbStages.some((s) => openFbVersionIds.has(s.version_id));
   const submitBtn = $('#submitBtn');
   if (submitBtn) {
     submitBtn.disabled = state.mode === 'mane' ? !canSubmitMane : !canSubmitFb;
@@ -4866,6 +4871,7 @@ function renderFlashbackWorkspace() {
   if (state.fbPage === 'players') return renderFlashbackPlayers();
 
   const ver = state.fbVersions.find((v) => v.id === state.fbVersionId);
+  const verOpen = isVersionOpen(ver);
   const stages = standardStages(state.fbVersionId);
   if (state.fbVersions.length && !stages.some((s) => s.id === state.fbStageId)) state.fbStageId = stages[0]?.id || '';
   const stage = stages.find((s) => s.id === state.fbStageId);
@@ -5039,6 +5045,7 @@ function renderFlashbackWorkspace() {
         <select id="fbVersionSelect" class="filter-select fb-version-select">
           ${optionsHtml(state.fbVersions.map((v) => [v.id, localizeVersionLabel(v, lang)]), state.fbVersionId)}
         </select>
+        ${ver && !verOpen ? `<span class="glance-active-chip fb-opens-soon-chip">✦ ${esc(L(`Submissions open ${formatDateTime(ver.opens_at, lang)}`, `${formatDateTime(ver.opens_at, lang)} 自动开放投稿`, lang))}</span>` : ''}
       </div>
       <button type="button" class="ghost-btn icon-btn section-refresh-btn" data-action="refresh" title="${esc(t('btnRefresh', {}, lang))}" aria-label="${esc(t('btnRefresh', {}, lang))}"><img class="uttu-micro-icon" src="./assets/uttu/btn_reset.webp" alt="" aria-hidden="true" /><span class="btn-label">${esc(t('btnRefresh', {}, lang))}</span></button>
     </div>
@@ -5142,7 +5149,7 @@ function renderFlashbackWorkspace() {
             <div class="board-title-stack">
               <div class="boss-headline-wrap">
                 <h2>${esc(stageCleanTitle)}</h2>
-                <span class="boss-en-sub">${esc(stageMech?.code || `STAGE ${stage?.stage_no || ''}`)}</span>
+                <span class="boss-en-sub">${esc(stage ? `PT-${toRoman(stage.stage_no)}` : (stageMech?.code || ''))}</span>
               </div>
               ${archetypes.length ? `
                 <div class="fb-archetype-row">
@@ -5183,7 +5190,7 @@ function renderFlashbackWorkspace() {
                 : `<div class="peak-score-ticket"><div class="peak-score-text"><span class="peak-label">${esc(t('emptyTitleEmpty', {}, lang))}</span><span class="score-value">—</span></div></div>`
               }
               <div class="boss-peak-actions">
-                ${state.connected && stage ? `<button type="button" class="paper-btn boss-submit-btn" data-action="open-submit">${esc(t('submitThisStage', {}, lang))}</button>` : ''}
+                ${state.connected && stage ? (verOpen ? `<button type="button" class="paper-btn boss-submit-btn" data-action="open-submit">${esc(t('submitThisStage', {}, lang))}</button>` : `<span class="glance-active-chip">${esc(L(`Opens ${formatMonthDayTime(ver.opens_at, lang)}`, `${formatMonthDayTime(ver.opens_at, lang)} 开放投稿`, lang))}</span>`) : ''}
               </div>
             </div>
           </div>
@@ -5201,9 +5208,9 @@ function renderFlashbackWorkspace() {
                </div>`
             : (archives.length ? '' : `<div class="empty-state">
                  <span class="empty-glyph">✧</span>
-                 <h3>${esc(state.loading ? t('emptyTitleLoading', {}, lang) : (hasFilter ? t('emptyTitleFiltered', {}, lang) : t('emptyTitleEmpty', {}, lang)))}</h3>
-                 <p>${esc(state.loading ? t('statusSyncing', {}, lang) : (hasFilter ? t('emptyDescFiltered', {}, lang) : t('emptyDescFb', {}, lang)))}</p>
-                 ${hasFilter ? `<button type="button" class="outline-btn" data-action="reset-fb-filter">${esc(t('clearFilter', {}, lang))}</button>` : (state.connected ? `<button type="button" class="copper-btn" data-action="open-submit">${esc(t('emptyActionSubmit', {}, lang))}</button>` : '')}
+                 <h3>${esc(state.loading ? t('emptyTitleLoading', {}, lang) : (hasFilter ? t('emptyTitleFiltered', {}, lang) : (ver && !verOpen ? L('Opening Soon', '暂未开放投稿', lang) : t('emptyTitleEmpty', {}, lang))))}</h3>
+                 <p>${esc(state.loading ? t('statusSyncing', {}, lang) : (hasFilter ? t('emptyDescFiltered', {}, lang) : (ver && !verOpen ? L(`Scheduled to open on ${formatDateTime(ver.opens_at, lang)}. Submissions will unlock automatically; you can preview all 3 stages and boss mechanics now.`, `预计于 ${formatDateTime(ver.opens_at, lang)} 自动开放投稿，现可提前预览三关首领、血量与机制。`, lang) : t('emptyDescFb', {}, lang))))}</p>
+                 ${hasFilter ? `<button type="button" class="outline-btn" data-action="reset-fb-filter">${esc(t('clearFilter', {}, lang))}</button>` : (state.connected && verOpen ? `<button type="button" class="copper-btn" data-action="open-submit">${esc(t('emptyActionSubmit', {}, lang))}</button>` : '')}
                </div>`)
           }
           ${archiveHtml}
@@ -5466,6 +5473,7 @@ function renderFlashbackPlayers() {
         <select id="fbVersionSelect" class="filter-select fb-version-select">
           ${optionsHtml(state.fbVersions.map((v) => [v.id, localizeVersionLabel(v, lang)]), state.fbVersionId)}
         </select>
+        ${version && !isVersionOpen(version) ? `<span class="glance-active-chip fb-opens-soon-chip">✦ ${esc(L(`Submissions open ${formatDateTime(version.opens_at, lang)}`, `${formatDateTime(version.opens_at, lang)} 自动开放投稿`, lang))}</span>` : ''}
       </div>
     </div>
     <div class="board-panel">
@@ -6723,6 +6731,11 @@ function bindFlashbackScreenshot(form) {
 function openFbSubmitModal() {
   const lang = getLang();
   if (!state.connected || !state.fbStages.length || startingGuest) return;
+  const openVersions = state.fbVersions.filter(isVersionOpen);
+  if (!openVersions.length) {
+    toast(L('No cycle is currently open for submissions.', '当前暂无已开放投稿的期次。', lang), 'error');
+    return;
+  }
   const isOffline = isOfflineSandboxMode() && state.dataSource === 'offline';
 
   if (!isOffline && !state.user) {
@@ -6754,13 +6767,19 @@ function openFbSubmitModal() {
   let savedNick = state.profile?.display_name || '';
   try { savedNick = savedNick || localStorage.getItem('mane-nickname') || ''; } catch {}
   const initialNick = draft?.nickname || savedNick;
-  const initialVerId = (draft?.version && state.fbVersions.some((v) => v.id === draft.version)) ? draft.version : state.fbVersionId;
+  const initialVerId = (draft?.version && openVersions.some((v) => v.id === draft.version))
+    ? draft.version
+    : (openVersions.some((v) => v.id === state.fbVersionId) ? state.fbVersionId : openVersions[0].id);
   const verStages = standardStages(initialVerId);
   const initialStageId = (draft?.stage && verStages.some((s) => s.id === draft.stage)) ? draft.stage : (verStages.some((s) => s.id === state.fbStageId) ? state.fbStageId : (verStages[0]?.id || ''));
   const initialGroup = (draft?.group && DIVISION_KEYS.includes(draft.group)) ? draft.group : state.fbGroup;
   const initialRounds = (draft && /^[0-6]$/.test(String(draft.rounds ?? ''))) ? String(draft.rounds) : '';
   const divLabels = divisionLabelsMap(lang);
 
+  const upcomingVersions = state.fbVersions.filter((v) => !isVersionOpen(v) && v.opens_at);
+  const upcomingBanner = upcomingVersions.length
+    ? `<div class="draft-restore-bar"><span>✦ ${esc(L(`${localizeVersionLabel(upcomingVersions[0], lang)} opens for submissions on ${formatDateTime(upcomingVersions[0].opens_at, lang)}.`, `${localizeVersionLabel(upcomingVersions[0], lang)} 将于 ${formatDateTime(upcomingVersions[0].opens_at, lang)} 自动开放投稿。`, lang))}</span></div>`
+    : '';
   const draftBanner = draft
     ? `<div class="draft-restore-bar" id="submitDraftBar"><span>✦ ${esc(t('draftRestored', {}, lang))}</span><button type="button" class="text-link-btn" data-clear-draft="flashback">${esc(t('clearDraft', {}, lang))}</button></div>`
     : '';
@@ -6777,6 +6796,7 @@ function openFbSubmitModal() {
       <small class="field-hint" style="display:block;margin-top:6px">${esc(t('submitFbSub', {}, lang))}</small>
     </div>
     ${globalFbSubmitNotice}
+    ${upcomingBanner}
     ${offlineBanner}
     ${draftBanner}
     <form id="fbSubmitForm">
@@ -6789,7 +6809,7 @@ function openFbSubmitModal() {
       </div>
       <div class="form-grid">
         <div class="field"><label for="fbNick">${esc(t('fieldPlayerName', {}, lang))} *</label><input id="fbNick" name="nickname" ${isOffline ? 'required minlength="2" maxlength="24"' : 'readonly'} value="${esc(initialNick)}" /></div>
-        <div class="field"><label for="fbFormVersion">${esc(t('fieldVersion', {}, lang))} *</label><select id="fbFormVersion" name="version">${optionsHtml(state.fbVersions.map((v) => [v.id, localizeVersionLabel(v, lang)]), initialVerId)}</select></div>
+        <div class="field"><label for="fbFormVersion">${esc(t('fieldVersion', {}, lang))} *</label><select id="fbFormVersion" name="version">${optionsHtml(openVersions.map((v) => [v.id, localizeVersionLabel(v, lang)]), initialVerId)}</select></div>
       </div>
       <div class="form-grid">
         <div class="field"><label for="fbFormStage">${esc(t('fieldStage', {}, lang))} *</label><select id="fbFormStage" name="stage">${optionsHtml(verStages.map((s) => [s.id, localizeStageName(s, lang)]), initialStageId)}</select></div>
@@ -6831,6 +6851,10 @@ async function handleFbSubmit(form) {
 
   if (nickname.length < 2 || nickname.length > 24) throw new Error(t('errPlayerRequired', {}, lang));
   if (!/^[0-6]$/.test(roundValue)) throw new Error(t('errRoundsInvalid', {}, lang));
+  const verObj = state.fbVersions.find((v) => v.id === versionId);
+  if (!isVersionOpen(verObj)) {
+    throw new Error(L(`This cycle opens on ${formatDateTime(verObj?.opens_at, lang)}.`, `该期次将于 ${formatDateTime(verObj?.opens_at, lang)} 自动开放投稿。`, lang));
+  }
   if (!state.fbStages.some((s) => s.id === stageId && s.version_id === versionId)) {
     throw new Error(L('Selected cycle and stage do not match.', '所选版本与关卡不匹配。', lang));
   }

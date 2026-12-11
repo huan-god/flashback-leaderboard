@@ -963,7 +963,7 @@ const WIKI_MAIN = 'https://res1999.huijiwiki.com/wiki/%E9%AC%83%E6%AF%9B%E9%82%A
 const WIKI_EN_MAIN = 'https://reverse1999.fandom.com/wiki/Mane%27s_Bulletin';
 
 const BOSS_ASSETS = new Map([
-  ["时代遗留物", {"cn":"时代遗留物","en":"Relics of the Era","version":"4.2","edition":"Collector's Edition","editionTagEn":"4.2 Collector's Edition","weakness":["mineral","spirit"],"tags":[],"tagsEn":[],"wiki":"https://res1999.huijiwiki.com/wiki/%E9%AC%83%E6%AF%9B%E9%82%AE%E6%8A%A54.2","wikiEn":"https://reverse1999.fandom.com/wiki/Mane%27s_Bulletin","thumb":"./assets/bosses/v4a2_boss1.webp","hero":"./assets/bosses/v4a2_boss1_wide.webp","pos":"50% 22%"}],
+  ["时代遗留物", {"cn":"时代遗留物","en":"Remains of the Era","version":"4.2","edition":"Collector's Edition","editionTagEn":"4.2 Collector's Edition","weakness":["mineral","spirit"],"tags":["岩灵增幅","反击仪式"],"tagsEn":["Mineral / Spirit","Counter & Ultimate"],"wiki":"https://res1999.huijiwiki.com/wiki/%E9%AC%83%E6%AF%9B%E9%82%AE%E6%8A%A54.2","wikiEn":"https://reverse1999.fandom.com/wiki/Mane%27s_Bulletin","thumb":"./assets/bosses/v4a2_boss1.webp","hero":"./assets/bosses/v4a2_boss1_wide.webp","pos":"50% 22%"}],
   ["神话的遗闻", {"cn":"神话的遗闻","en":"Eidolon of Avarice","version":"4.1","edition":"Collector's Edition","editionTagEn":"4.1 Collector's Edition","weakness":["star","plant"],"tags":["群体伤害","爆发伤害"],"tagsEn":["Mass DMG","Burst DMG"],"wiki":"https://res1999.huijiwiki.com/wiki/%E9%AC%83%E6%AF%9B%E9%82%AE%E6%8A%A54.1","wikiEn":"https://reverse1999.fandom.com/wiki/Mane%27s_Bulletin","thumb":"./assets/bosses/v4a1_boss1.webp","hero":"./assets/bosses/v4a1_boss1_wide.webp","pos":"50% 22%"}],
   ["思想的表观", {"cn":"思想的表观","en":"Manifestation of Thought","version":"4.1","edition":"Collector's Edition","editionTagEn":"4.1 Collector's Edition","weakness":["intellect","beast"],"tags":["护盾","额外行动"],"tagsEn":["Shield","Extra Action"],"wiki":"https://res1999.huijiwiki.com/wiki/%E9%AC%83%E6%AF%9B%E9%82%AE%E6%8A%A54.1","wikiEn":"https://reverse1999.fandom.com/wiki/Mane%27s_Bulletin","thumb":"./assets/bosses/v4a1_boss2.webp","hero":"./assets/bosses/v4a1_boss2_wide.webp","pos":"50% 24%"}],
   ["生命的饥馑", {"cn":"生命的饥馑","en":"Coveter of Eternity","version":"4.1","edition":"Collector's Edition","editionTagEn":"4.1 Collector's Edition","weakness":["mineral","spirit"],"tags":["仪式伤害","即时治疗"],"tagsEn":["Ultimate DMG","Instant Heal"],"wiki":"https://res1999.huijiwiki.com/wiki/%E9%AC%83%E6%AF%9B%E9%82%AE%E6%8A%A54.1","wikiEn":"https://reverse1999.fandom.com/wiki/Mane%27s_Bulletin","thumb":"./assets/bosses/v4a1_boss3.webp","hero":"./assets/bosses/v4a1_boss3_wide.webp","pos":"50% 18%"}],
@@ -1055,7 +1055,32 @@ export function resolveBossWikiUrl(cnName, section = 'new', lang = getLang()) {
 const FLASHBACK_STAGE_ART = [
   {
     stageNo: 1,
-    match: ['洞知', '额外行动', 'pursuit', 'extra action', 'charybdis', 'hippocampus', 'pt-i'],
+    match: ['薪血', 'bloodtithe', '虔诚的追随者', 'devout follower', 'devout believer'],
+    hero: './assets/bosses/fb_devout_follower.webp',
+    thumb: './assets/bosses/fb_devout_follower.webp',
+    pos: '50% 20%',
+    wikiEn: 'https://reverse1999.fandom.com/wiki/Focused_Flashback',
+    wikiZh: 'https://res1999.huijiwiki.com/wiki/%E7%84%A6%E7%82%B9%E9%97%AA%E5%9B%9E',
+    enemies: [
+      { name: '虔诚的追随者', en: 'Devout Follower', icon: './assets/bosses/fb_devout_follower_icon.png', art: './assets/bosses/fb_devout_follower.webp' }
+    ]
+  },
+  {
+    stageNo: 2,
+    match: ['中毒', '启示', 'poison', 'inspiration', 'impromptu', '失控的模型', '共振回声石', 'runaway model', 'echo stone'],
+    hero: './assets/bosses/fb_runaway_model.webp',
+    thumb: './assets/bosses/fb_runaway_model.webp',
+    pos: '50% 22%',
+    wikiEn: 'https://reverse1999.fandom.com/wiki/Focused_Flashback',
+    wikiZh: 'https://res1999.huijiwiki.com/wiki/%E7%84%A6%E7%82%B9%E9%97%AA%E5%9B%9E',
+    enemies: [
+      { name: '失控的模型', en: 'The Runaway Model', icon: './assets/bosses/fb_runaway_model_icon.png', art: './assets/bosses/fb_runaway_model.webp' },
+      { name: '共振回声石', en: 'Resonant Echo Stones', icon: './assets/bosses/fb_echo_stones_icon.png', art: './assets/bosses/fb_echo_stones.webp' }
+    ]
+  },
+  {
+    stageNo: 3,
+    match: ['洞知', '额外行动', 'pursuit', 'extra action', 'charybdis', 'hippocampus'],
     hero: './assets/bosses/fb_stage1.webp',
     thumb: './assets/bosses/fb_stage1.webp',
     pos: '50% 22%',
@@ -1068,7 +1093,7 @@ const FLASHBACK_STAGE_ART = [
   },
   {
     stageNo: 2,
-    match: ['余辉', '斯库拉', 'lingering glow', 'afterglow', 'scylla', 'pt-ii'],
+    match: ['余辉', '斯库拉', 'lingering glow', 'afterglow', 'scylla'],
     hero: './assets/bosses/fb_stage2.webp',
     thumb: './assets/bosses/fb_stage2.webp',
     pos: '50% 24%',
@@ -1081,7 +1106,7 @@ const FLASHBACK_STAGE_ART = [
   },
   {
     stageNo: 3,
-    match: ['术具', '金毛羊', 'conduit', 'golden', 'ram', 'eclipse', 'pt-iii'],
+    match: ['术具', '金毛羊', 'conduit', 'golden-fleeced', 'golden fleece', 'ram', 'eclipse bat'],
     hero: './assets/bosses/fb_stage3.webp',
     thumb: './assets/bosses/fb_stage3.webp',
     pos: '50% 20%',

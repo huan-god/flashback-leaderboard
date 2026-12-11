@@ -402,6 +402,9 @@ export function localizeVersionLabel(ver, lang = getLang()) {
 
 const STAGE_TERM_MAP = [
   ['额外行动', 'Extra Action'],
+  ['虔诚的追随者', 'Devout Follower'],
+  ['失控的模型', 'The Runaway Model'],
+  ['共振回声石', 'Resonant Echo Stones'],
   ['马头鱼尾兽', 'Hippocampus'],
   ['卡律布狄斯', 'Charybdis'],
   ['野生斯库拉', 'Wild Scylla'],
