@@ -291,6 +291,9 @@ const state = {
 
   // Mane's Bulletin state
   maneSection: 'new',
+  maneTotalSection: 'new',
+  maneTotalMapIds: [],
+  maneTotalsFailed: false,
   maneDivision: 'zero',
   maneMapId: '',
   maneRoleMode: 'carry',  // 'carry' | 'member'
@@ -691,6 +694,7 @@ function hydrateFromOfflineSnapshot() {
   state.maneMaps = maneMaps;
   state.maneScores = maneScores;
   state.maneTotals = maneTotals;
+  state.maneTotalMapIds = snap.maneTotalMapIds || [];
   state.maneDailyScores = maneDailyScores;
   state.fbVersions = fbVersions;
   state.fbStages = fbStages;
@@ -1786,6 +1790,27 @@ function activeManeMaps(section = state.maneSection) {
   return state.maneMaps.filter((m) => m.section === section);
 }
 
+const totalMapSlots = ['map_1', 'map_2', 'map_3'];
+
+async function loadManeTotalMapIds() {
+  const [row] = await retryTransient(() => restFetchJson('mane_total_maps?select=map_1,map_2,map_3'));
+  const ids = totalMapSlots.map((slot) => row?.[slot]);
+  if (ids.some((id) => !id) || new Set(ids).size !== 3) {
+    throw new Error(L('Could not load the current three bosses.', '本期总分榜选图加载失败，请刷新重试。'));
+  }
+  return ids;
+}
+
+function currentTotalMaps() {
+  const maps = state.maneTotalMapIds.map((id) => state.maneMaps.find((m) => m.id === id));
+  return maps.length === 3 && maps.every(Boolean) ? maps : [];
+}
+
+function maneSectionTitle(lang) {
+  if (state.manePage !== 'totals') return localizeSection(state.maneSection, lang);
+  return state.maneTotalSection === 'new' ? t('currentThree', {}, lang) : localizeSection('rerun', lang);
+}
+
 function isMapOpen(map) {
   return Boolean(map) && (!map.opens_at || Date.parse(map.opens_at) <= Date.now());
 }
@@ -1829,7 +1854,8 @@ function readHash() {
       if (['all', 'zero', 'max'].includes(div)) state.manePlayerDiv = div;
     } else {
       const sec = params.get('sec');
-      if (sec === 'new' || sec === 'rerun') state.maneSection = sec;
+      if (state.manePage === 'totals') state.maneTotalSection = sec === 'rerun' ? 'rerun' : 'new';
+      else if (sec === 'new' || sec === 'rerun') state.maneSection = sec;
       const div = params.get('div');
       if (div === 'zero' || div === 'max') state.maneDivision = div;
       const mapId = params.get('map');
@@ -1881,7 +1907,7 @@ function writeHash() {
         params.set('rec', state.highlightRecordId.slice(5));
       }
     } else if (page === 'totals') {
-      params.set('sec', state.maneSection);
+      params.set('sec', state.maneTotalSection);
       params.set('div', state.maneDivision);
     } else if (page === 'daily') {
       if (state.maneDaily.date) params.set('date', state.maneDaily.date);
@@ -2023,7 +2049,21 @@ async function ensureDataSlice(sliceName, { force = false, silentRender = false 
       state.errorNotice = '';
       state.loading = false;
     } else if (sliceName === 'maneTotals') {
-      state.maneTotals = await restLoadPages('mane_carry_total_leaderboard', ['section', 'edition', 'division', 'carry_key']);
+      state.maneTotalsFailed = false;
+      const [totals, mapIds] = await Promise.all([
+        restLoadPages('mane_carry_total_leaderboard', ['section', 'edition', 'division', 'carry_key']),
+        loadManeTotalMapIds()
+      ]).catch((err) => {
+        state.maneTotalsFailed = true;
+        state.maneTotalMapIds = [];
+        throw err;
+      });
+      // Another admin may have just added a new map while this page was open.
+      if (!inflightSlices.has('maneCore') && mapIds.some((id) => !state.maneMaps.some((m) => m.id === id))) {
+        await ensureDataSlice('maneCore', { force: true, silentRender: true });
+      }
+      state.maneTotals = totals;
+      state.maneTotalMapIds = mapIds;
       loadedSlices.maneTotals = true;
     } else if (sliceName === 'maneDaily') {
       state.maneDailyScores = await restLoadPages(
@@ -2097,6 +2137,7 @@ async function ensureActiveViewData({ force = false } = {}) {
     await Promise.all(needed.map((s) => ensureDataSlice(s, { force })));
   } catch (err) {
     console.warn('View slice load failed:', err);
+    if (needed.includes('maneTotals')) render();
   }
 }
 
@@ -2756,7 +2797,7 @@ function renderMasthead() {
           <span class="edition-hourglass" aria-hidden="true">⧗</span>
           <span>${esc(issue.fullLabel)}</span>
           <span class="edition-sep" aria-hidden="true"></span>
-          <span class="edition-badge-text">${esc(localizeSection(state.maneSection, lang))}</span>
+          <span class="edition-badge-text">${esc(maneSectionTitle(lang))}</span>
         </span>
         <p class="masthead-motto">${esc(t('maneMotto', {}, lang))}</p>
       </div>
@@ -4157,7 +4198,9 @@ function renderManeWorkspace() {
   const lang = getLang();
   if (state.manePage === 'daily') return renderManeDaily();
 
-  const newMaps = activeManeMaps('new');
+  const totals = state.manePage === 'totals';
+  const section = totals ? state.maneTotalSection : state.maneSection;
+  const newMaps = totals ? currentTotalMaps() : activeManeMaps('new');
   const rerunMaps = activeManeMaps('rerun');
   const maps = activeManeMaps(state.maneSection);
   if (state.maneMaps.length && !maps.some((m) => m.id === state.maneMapId)) state.maneMapId = maps[0]?.id || '';
@@ -4165,11 +4208,11 @@ function renderManeWorkspace() {
   const sectionBar = `
     <div class="section-bar">
       <div class="section-tabs" role="group" aria-label="${esc(t('sectionLabel', {}, lang))}">
-        <button type="button" class="section-tab-btn ${state.maneSection === 'new' ? 'active' : ''}" data-mane-section="new">
-          <span>${esc(localizeSection('new', lang))}</span>
-          <span class="tab-count">${newMaps.length}</span>
+        <button type="button" class="section-tab-btn ${section === 'new' ? 'active' : ''}" data-mane-section="new">
+          <span>${esc(totals ? t('currentThree', {}, lang) : localizeSection('new', lang))}</span>
+          <span class="tab-count">${totals ? 3 : newMaps.length}</span>
         </button>
-        <button type="button" class="section-tab-btn ${state.maneSection === 'rerun' ? 'active' : ''}" data-mane-section="rerun">
+        <button type="button" class="section-tab-btn ${section === 'rerun' ? 'active' : ''}" data-mane-section="rerun">
           <span>${esc(localizeSection('rerun', lang))}</span>
           <span class="tab-count">${rerunMaps.length}</span>
         </button>
@@ -4179,7 +4222,7 @@ function renderManeWorkspace() {
 
   if (state.manePage === 'rules') return renderManeRules();
   if (state.manePage === 'players') return renderManePlayers();
-  if (state.manePage === 'totals') return sectionBar + renderManeTotals(maps[0]?.edition || '', maps);
+  if (totals) return sectionBar + renderManeTotals(section === 'new' ? newMaps : rerunMaps);
 
   const map = maps.find((m) => m.id === state.maneMapId);
   const bossAsset = resolveBossAsset(map?.name || '', state.maneSection);
@@ -4538,11 +4581,19 @@ function renderManeWorkspace() {
     </div>`;
 }
 
-function renderManeTotals(_latestEdition, sectionMaps = []) {
+function renderManeTotals(sectionMaps) {
   const lang = getLang();
-  const isNew = state.maneSection === 'new';
+  const current = state.maneTotalSection === 'new';
   const totalMapsCount = sectionMaps.length;
-  const rows = rankManeCarryTotals(state.maneTotals, state.maneSection, isNew ? null : '', state.maneDivision, isNew ? sectionMaps.map((m) => m.id) : null, lang);
+  if (current && !totalMapsCount) {
+    const loading = !state.maneTotalsFailed && (state.loading || inflightSlices.has('maneCore') ||
+      inflightSlices.has('maneTotals') || (!loadedSlices.maneTotals && state.dataSource === 'live'));
+    const message = loading ? t('emptyTitleLoading', {}, lang)
+      : L('Could not load the current three bosses. Please refresh.', '本期三图加载失败，请刷新重试。', lang);
+    return `<div class="empty-state" role="status"><h3>${esc(message)}</h3></div>`;
+  }
+  const rows = rankManeCarryTotals(state.maneTotals, current ? null : 'rerun', null,
+    state.maneDivision, sectionMaps.map((m) => m.id), lang);
   const teamJoiner = isEn(lang) ? ', ' : '、';
   const offlineExportBtn = (isOfflineSandboxMode() && state.dataSource === 'offline')
     ? `<button type="button" class="paper-btn btn-export-offline" data-action="export-offline-excel">${esc(t('btnExportExcel', {}, lang))}</button>`
@@ -4557,7 +4608,7 @@ function renderManeTotals(_latestEdition, sectionMaps = []) {
           <div class="board-survey-tag"><span>${esc(t('totalsEyebrow', {}, lang))}</span></div>
           <div class="boss-headline-wrap">
             <h2>${esc(t('totalsTitle', {}, lang))}</h2>
-            <span class="boss-en-sub">${esc(localizeSection(state.maneSection, lang))}</span>
+            <span class="boss-en-sub">${esc(maneSectionTitle(lang))}</span>
           </div>
           <div class="paper-tag-row">
             <span class="paper-tag">${esc(localizeDivision(state.maneDivision, lang))}</span>
@@ -4574,7 +4625,8 @@ function renderManeTotals(_latestEdition, sectionMaps = []) {
       </div>
 
       <div class="totals-methodology">
-        <div class="method-item">${esc(t('totalsMethodScope', {}, lang))}</div>
+        ${current ? `<strong style="font-size:14px">${sectionMaps.map((m) => esc(displayBossName(m.name, lang))).join(' ＋ ')}</strong>` : ''}
+        <div class="method-item">${esc(t(current ? 'totalsMethodCurrent' : 'totalsMethodScope', {}, lang))}</div>
         <div class="method-item">${esc(t('totalsMethodZero', {}, lang))}</div>
         <div class="method-item">${esc(t('totalsMethodMerge', {}, lang))}</div>
       </div>
@@ -4605,7 +4657,7 @@ function renderManeTotals(_latestEdition, sectionMaps = []) {
                           <summary>${esc(t('totalsBreakdownSummary', { count: row.map_count }, lang))}${totalMapsCount ? ` / ${totalMapsCount}` : ''}</summary>
                           <ul>
                             ${(row.map_scores || []).map((m) => {
-                              const bArt = resolveBossAsset(m.name, state.maneSection);
+                              const bArt = resolveBossAsset(m.name, sectionMaps.find((map) => map.id === m.map_id)?.section);
                               return `
                               <li>
                                 ${bArt?.thumb ? `<img class="breakdown-boss-thumb" src="${esc(bArt.thumb)}" alt="" aria-hidden="true" loading="lazy" decoding="async" />` : ''}
@@ -6996,6 +7048,7 @@ async function exportOfflineExcel() {
     maps: selectedMaps.length ? selectedMaps : state.maneMaps,
     dailyRows,
     totals: state.maneTotals,
+    currentMaps: state.manePage === 'totals' && state.maneTotalSection === 'new' ? currentTotalMaps() : null,
     divisionLabels: divisionLabelsMap(lang),
     sectionLabels: sectionLabelsMap(lang),
     lang
@@ -7273,9 +7326,15 @@ function openManeExport(status) {
         <div class="field"><label for="maneExportDivision">${esc(t('fieldDivision', {}, lang))}</label>
           <select id="maneExportDivision" name="division">${optionsHtml([['', t('dailyAllDivisions', {}, lang)], ...Object.entries(divisionLabelsMap(lang))], '')}</select>
         </div>
+        <div class="field"><label for="maneExportScope">${esc(t('navTotals', {}, lang))}</label>
+          <select id="maneExportScope" name="totalScope">
+            <option value="current">${esc(t('currentThree', {}, lang))}</option>
+            <option value="custom">${esc(L('Selected bosses by edition', '按下方所选地图分区、分版本统计', lang))}</option>
+          </select>
+        </div>
       </div>
       <fieldset style="border:1px solid var(--line-hair);margin:0 0 12px;min-width:0">
-        <legend>${esc(t('fieldBoss', {}, lang))}</legend>
+        <legend>${esc(L('Bosses for daily scores and custom totals', '每日新分与自选总分的地图', lang))}</legend>
         <div class="form-actions" style="justify-content:flex-start;margin:6px 0">
           <button type="button" class="outline-btn" data-mane-export-maps="all">${esc(t('afflatusAll', {}, lang))}</button>
           <button type="button" class="outline-btn" data-mane-export-maps="none">${esc(t('resetFilter', {}, lang))}</button>
@@ -7304,13 +7363,15 @@ async function submitManeExport(form) {
   const selected = new Set(fields.getAll('map'));
   const maps = state.maneMaps.filter((map) => selected.has(map.id));
   if (!sheets.size) throw new Error(L('Select at least one sheet.', '请至少选择一种导出内容。', lang));
-  if (!maps.length) throw new Error(L('Select at least one boss.', '请至少选择一个关卡。', lang));
+  const current = sheets.has('totals') && fields.get('totalScope') === 'current';
+  if (!maps.length && (sheets.has('daily') || !current)) throw new Error(L('Select at least one boss.', '请至少选择一个关卡。', lang));
   const division = fields.get('division');
   if (division && !DIVISION_KEYS.includes(division)) throw new Error(L('Invalid division.', '筛选条件无效。', lang));
   const date = todayInBeijing();
-  const [dailyRows, totals] = await Promise.all([
+  const [dailyRows, totals, currentIds] = await Promise.all([
     sheets.has('daily') ? loadManeDailyRows({ date, division, mapIds: maps.map((map) => map.id) }) : null,
-    sheets.has('totals') ? loadPages('mane_carry_total_leaderboard', ['section', 'edition', 'division', 'carry_key']) : null
+    sheets.has('totals') ? loadPages('mane_carry_total_leaderboard', ['section', 'edition', 'division', 'carry_key']) : null,
+    current ? loadManeTotalMapIds() : null
   ]);
   if (!form.isConnected || !state.isAdmin) return;
   await exportManeWorkbook({
@@ -7319,6 +7380,7 @@ async function submitManeExport(form) {
     maps,
     dailyRows,
     totals,
+    currentMaps: currentIds?.map((id) => state.maneMaps.find((m) => m.id === id)),
     divisionLabels: divisionLabelsMap(lang),
     sectionLabels: sectionLabelsMap(lang),
     lang,
@@ -7392,14 +7454,68 @@ async function openManeAdmin(status = 'pending') {
   }
 }
 
+function renderTotalMapsForm(maps, ids, lang) {
+  const choices = maps.filter((m) => m.active).map((m) => [
+    m.id, `${displayBossName(m.name, lang)} · ${m.edition} · ${localizeSection(m.section, lang)}`
+  ]);
+  return `<form id="maneTotalMapsForm" class="review-card">
+    <h3 style="margin:0 0 6px">${esc(L('Current three bosses', '总分榜选图', lang))}</h3>
+    <p class="review-meta">${esc(L(
+      'Choose three distinct visible bosses from any version. Saving updates both divisions and keeps all individual records.',
+      '从显示中的地图任选三张，可跨版本、跨分区。保存后两个塑造组一起换榜，单图成绩保留。', lang))}</p>
+    <div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr))">
+      ${totalMapSlots.map((slot, i) => `<div class="field">
+        <label for="total-${slot}">${esc(L(`Boss ${i+1}`, `第 ${i+1} 张图`, lang))}</label>
+        <select required id="total-${slot}" name="${slot}" data-original="${esc(ids[i])}">
+          ${optionsHtml([['', L('Select boss', '选择地图', lang)], ...choices], ids[i])}
+        </select>
+      </div>`).join('')}
+    </div>
+    <div class="form-actions" style="margin-top:0">
+      <button type="submit" class="copper-btn">${esc(L('Save current bosses', '保存总分榜选图', lang))}</button>
+    </div>
+  </form>`;
+}
+
+async function saveManeTotalMaps(form) {
+  const fields = totalMapSlots.map((slot) => form.elements.namedItem(slot));
+  const ids = fields.map((field) => field.value);
+  if (ids.some((id) => !id) || new Set(ids).size !== 3) {
+    throw new Error(L('Select three different bosses.', '请选择三张不同的地图。'));
+  }
+  // Match the previously displayed slots so two admins cannot silently overwrite each other.
+  const before = Object.fromEntries(fields.map((f) => [f.name, f.dataset.original]));
+  const next = Object.fromEntries(fields.map((f) => [f.name, f.value]));
+  let updated;
+  try {
+    updated = await checked(sb.from('mane_total_maps').update(next).match(before).select('map_1,map_2,map_3'));
+  } catch (err) {
+    if (err.code === '23503') throw new Error(L('A boss has been hidden. Reopen Manage Bosses.', '有地图已被隐藏，请重新打开地图管理。'));
+    throw err;
+  }
+  if (!updated.length) throw new Error(L('Selection changed. Reopen Manage Bosses.', '选图已被其他管理员修改，请重新打开地图管理。'));
+  await inflightSlices.get('maneTotals')?.catch(() => {});
+  state.maneTotalMapIds = ids;
+  state.maneTotalSection = 'new';
+  loadedSlices.maneTotals = false;
+  if (form.isConnected) closeModal();
+  render();
+  await loadAllData();
+  toast(L('Current bosses saved for both divisions.', '总分榜选图已保存，两个塑造组均已更新。'));
+}
+
 async function openManeMapsAdmin() {
   const lang = getLang();
   if (!state.isAdmin || !sb) return;
-  const maps = await checked(sb.from('mane_maps').select('*').order('edition', { ascending: false }).order('position'));
+  const [maps, ids] = await Promise.all([
+    checked(sb.from('mane_maps').select('*').order('edition', { ascending: false }).order('position')),
+    loadManeTotalMapIds()
+  ]);
   openModal(`
     <div class="modal-eyebrow">MANE MAPS</div>
     <h2>${esc(t('adminMapsManage', {}, lang))}</h2>
     <div class="moderation-tabs"><button type="button" class="outline-btn" data-mane-admin="pending">← ${esc(t('btnCancel', {}, lang))}</button></div>
+    ${renderTotalMapsForm(maps, ids, lang)}
     <form id="maneMapForm" style="margin-bottom:18px">
       <div class="form-grid">
         <div class="field"><label for="mmName">${esc(t('fieldBoss', {}, lang))} *</label><input id="mmName" name="name" required maxlength="60" /></div>
@@ -7415,7 +7531,9 @@ async function openManeMapsAdmin() {
           <strong>${esc(displayBossName(m.name, lang))}</strong>
           <div class="review-meta" style="margin:2px 0 0">${esc(m.edition)} · ${esc(localizeSection(m.section, lang))} · ${esc(m.active ? L('Visible', '显示中', lang) : L('Hidden', '已隐藏', lang))}</div>
         </div>
-        <button type="button" class="outline-btn" data-toggle-mane-map="${esc(m.id)}" data-active="${m.active}">${esc(m.active ? L('Hide', '隐藏地图', lang) : L('Restore', '恢复显示', lang))}</button>
+        ${ids.includes(m.id)
+          ? `<span class="paper-tag dark" style="flex-shrink:0">${esc(t('currentThree', {}, lang))}</span>`
+          : `<button type="button" class="outline-btn" data-toggle-mane-map="${esc(m.id)}" data-active="${m.active}">${esc(m.active ? L('Hide', '隐藏地图', lang) : L('Restore', '恢复显示', lang))}</button>`}
       </article>`).join('')}`, true);
 }
 
@@ -7673,8 +7791,13 @@ document.addEventListener('click', async (ev) => {
       return;
     }
     if (btn.dataset.subpage) {
-      if (state.mode === 'mane') state.manePage = btn.dataset.subpage;
-      else state.fbPage = btn.dataset.subpage;
+      if (state.mode === 'mane') {
+        state.manePage = btn.dataset.subpage;
+        if (state.manePage === 'totals') {
+          state.maneTotalSection = 'new';
+          loadedSlices.maneTotals = false;
+        }
+      } else state.fbPage = btn.dataset.subpage;
       state.highlightRecordId = '';
       state.mobileFilterOpen = false;
       render();
@@ -7814,18 +7937,18 @@ document.addEventListener('click', async (ev) => {
     if (btn.dataset.jumpManeCarry) {
       const carryKey = btn.dataset.jumpManeCarry;
       const preferredMap = btn.dataset.jumpMap || '';
+      const preferredBoss = state.maneMaps.find((map) => map.id === preferredMap);
+      if (preferredBoss) state.maneSection = preferredBoss.section;
       const sectionMaps = activeManeMaps(state.maneSection);
       const mapMatchesCarry = (mapId) => state.maneScores.some((r) =>
         r.map_id === mapId &&
         r.division === state.maneDivision &&
         splitCarries(r.carry).some((c) => canonicalCharacterKey(c) === carryKey)
       );
-      let targetMap = (preferredMap && sectionMaps.some((m) => m.id === preferredMap) && mapMatchesCarry(preferredMap))
-        ? preferredMap
-        : '';
+      let targetMap = preferredBoss?.id;
       if (!targetMap) {
         const hit = sectionMaps.find((m) => mapMatchesCarry(m.id));
-        targetMap = hit?.id || (sectionMaps.some((m) => m.id === preferredMap) ? preferredMap : state.maneMapId);
+        targetMap = hit?.id || state.maneMapId;
       }
       state.mode = 'mane';
       state.manePage = 'scores';
@@ -7907,6 +8030,11 @@ document.addEventListener('click', async (ev) => {
 
     // Mane filters
     if (btn.dataset.maneSection) {
+      if (state.manePage === 'totals') {
+        state.maneTotalSection = btn.dataset.maneSection;
+        render();
+        return;
+      }
       state.maneSection = btn.dataset.maneSection;
       state.maneCarry = '';
       state.maneAfflatus = '';
@@ -8362,7 +8490,12 @@ document.addEventListener('click', async (ev) => {
     if (btn.dataset.toggleManeMap) {
       const active = btn.dataset.active === 'true';
       if (active && !window.confirm(L('Hide this boss and its public board?', '隐藏此地图及其公开榜单？'))) return;
-      await checked(sb.from('mane_maps').update({ active: !active }).eq('id', btn.dataset.toggleManeMap));
+      try {
+        await checked(sb.from('mane_maps').update({ active: !active }).eq('id', btn.dataset.toggleManeMap));
+      } catch (err) {
+        if (err.code === '23503') throw new Error(L('Replace this boss in the current three before hiding it.', '请先在总分榜选图中替换这张地图，再隐藏它。'));
+        throw err;
+      }
       await loadAllData();
       await openManeMapsAdmin();
       toast(t('toastSaved'));
@@ -8585,6 +8718,8 @@ document.addEventListener('submit', async (ev) => {
       await finishReview(dialog, 'mane', form.dataset.status, t('toastSaved'), {
         changedRankings: form.dataset.status === 'approved'
       });
+    } else if (form.id === 'maneTotalMapsForm' && state.isAdmin && sb) {
+      await saveManeTotalMaps(form);
     } else if (form.id === 'maneMapForm' && state.isAdmin && sb) {
       const fd = new FormData(form);
       await checked(sb.from('mane_maps').insert({

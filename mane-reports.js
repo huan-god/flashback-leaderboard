@@ -197,9 +197,11 @@ export function rankManeCarryTotals(totals, section, edition, division, mapIds, 
     ? mapIds
     : (Array.isArray(mapIds) ? new Set(mapIds) : null);
 
+  // A null section is reserved for the explicit, cross-edition three-boss rotation.
+  if (section === null && mapIdSet?.size !== 3) return [];
   const mergedByChar = new Map();
   for (const row of totals || []) {
-    if (row.section !== section || row.division !== division) continue;
+    if (row.division !== division || (section !== null && row.section !== section)) continue;
     if (edition !== null && edition !== undefined && row.edition !== edition) continue;
     const key = safeCanonicalCharacterKey(row.carry_name);
     let bucket = mergedByChar.get(key);
@@ -308,6 +310,7 @@ export async function exportManeWorkbook({
   maps,
   dailyRows,
   totals,
+  currentMaps = null,
   divisionLabels = {},
   sectionLabels = {},
   canDownload,
@@ -367,9 +370,14 @@ export async function exportManeWorkbook({
   }
 
   if (totals !== null) {
-    const mapIds = new Set((maps || []).map((map) => map.id));
+    if (currentMaps && (currentMaps.length !== 3 || !currentMaps.every(Boolean))) {
+      throw new Error(en ? 'Refresh the current bosses before exporting.' : '请先刷新本期三图再导出。');
+    }
+    const totalMaps = currentMaps || maps || [];
+    const mapIds = new Set(totalMaps.map((map) => map.id));
     const groups = new Map();
-    for (const map of maps || []) {
+    if (currentMaps) groups.set('current', {section: null, edition: null});
+    else for (const map of totalMaps) {
       const edition = map.section === 'new' ? map.edition : '';
       groups.set(`${map.section}/${edition}`, {section: map.section, edition});
     }
@@ -381,13 +389,13 @@ export async function exportManeWorkbook({
           const byMap = new Map(row.map_scores.map((map) => [map.map_id, excelScore(map.score)]));
           values.push([
             index + 1,
-            safeExcelText(safeLocalizeSection(section, sectionLabels, activeLang)),
+            currentMaps ? (en ? 'Current three' : '本期三图') : safeExcelText(safeLocalizeSection(section, sectionLabels, activeLang)),
             safeExcelText(edition),
             safeExcelText(safeLocalizeDivision(division, divisionLabels, activeLang)),
             safeExcelText(row.carry_name),
             excelScore(row.total),
             row.map_count,
-            ...(maps || []).map((map) => byMap.get(map.id) ?? null)
+            ...totalMaps.map((map) => byMap.get(map.id) ?? null)
           ]);
         }
       }
@@ -396,17 +404,17 @@ export async function exportManeWorkbook({
       addSheet(
         'Carry Totals',
         ['Rank', 'Edition', 'Version', 'Portray', 'Main DPS', 'Total Score', 'Bosses',
-          ...(maps || []).map((map) => safeExcelText(`${map.edition} · ${safeDisplayBossName(map.name, 'en')}`))],
+          ...totalMaps.map((map) => safeExcelText(`${map.edition} · ${safeDisplayBossName(map.name, 'en')}`))],
         values,
-        [10, 20, 12, 14, 26, 18, 10, ...(maps || []).map(() => 28)]
+        [10, 20, 12, 14, 26, 18, 10, ...totalMaps.map(() => 28)]
       );
     } else {
       addSheet(
         '主 C 总计',
         ['排名', '分区', '版本', '塑造', '主 C', '总积分', '关卡数',
-          ...(maps || []).map((map) => safeExcelText(`${map.edition} · ${map.name}`))],
+          ...totalMaps.map((map) => safeExcelText(`${map.edition} · ${map.name}`))],
         values,
-        [10, 16, 12, 14, 26, 18, 10, ...(maps || []).map(() => 25)]
+        [10, 16, 12, 14, 26, 18, 10, ...totalMaps.map(() => 25)]
       );
     }
   }

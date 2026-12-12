@@ -13,7 +13,6 @@ import {
 } from '../src-data/boss-mechanics-data.js';
 import { STATUS_GLOSSARY } from '../src-data/status-glossary-data.js';
 import { PSYCHUBE_LORE } from '../src-data/psychube-lore-data.js';
-import { OFFLINE_SNAPSHOT } from '../data/offline-snapshot.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -187,12 +186,17 @@ async function main() {
   const dataDir = path.join(ROOT_DIR, 'data');
   fs.mkdirSync(dataDir, { recursive: true });
 
-  // 1. Emit compact split language JSON packs + detached offline snapshot JSON
+  // 1. Emit compact language packs. Keep the standalone offline snapshot and its rotation.
   for (const lang of ['zh', 'en']) {
     const outJson = path.join(dataDir, `lang-${lang}.json`);
     fs.writeFileSync(outJson, JSON.stringify(buildLangPack(lang)), 'utf8');
   }
-  fs.writeFileSync(path.join(dataDir, 'offline-snapshot.json'), JSON.stringify(OFFLINE_SNAPSHOT), 'utf8');
+  const snapshot = JSON.parse(fs.readFileSync(path.join(dataDir, 'offline-snapshot.json'), 'utf8'));
+  const rotation = new Set(snapshot.maneTotalMapIds);
+  if (rotation.size !== 3 || snapshot.maneTotalMapIds.length !== 3 ||
+      snapshot.maneMaps.filter((m) => m.active && rotation.has(m.id)).length !== 3) {
+    throw new Error('Offline snapshot must include three distinct active maneTotalMapIds.');
+  }
 
   // 2. Minified core bundle + lazy OCR bundle
   const jsOpts = {

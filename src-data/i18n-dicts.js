@@ -197,6 +197,8 @@ export const DICTS = {
     dailyJumpBtn: 'View on Board ↗',
     totalsEyebrow: 'MAIN DPS AGGREGATE',
     totalsTitle: 'Main DPS Total Score Ranking',
+    currentThree: 'Current three',
+    totalsMethodCurrent: 'Each Main DPS’s best approved score on each of these three bosses counts once. Missing scores count as zero.',
     totalsMethodScope: 'Aggregates each Main DPS’s highest single-boss score across all bosses in the selected edition and division.',
     totalsMethodZero: 'All P0 and Max Portray (P5) divisions are tallied independently.',
     totalsMethodMerge: 'Shared / dual-carry lineups credit each designated Main DPS with that run’s score.',
@@ -230,7 +232,7 @@ export const DICTS = {
       ['03', 'Main DPS & Full Lineup', 'Enter 1–4 unique deployed arcanists. Dual/shared Main DPS is supported, and every designated Main DPS must be part of the deployed squad.'],
       ['04', 'Best Score Per Lineup', 'For the same boss, division, and exact team composition, only the highest Investigation Score is retained; ties go to the earliest submission.'],
       ['05', 'Proof Verification & Privacy', 'Upload a clear battle result screenshot (PNG/JPG/WebP; files over 5 MB are automatically compressed). Verification screenshots are visible only to the submitter and moderators.'],
-      ['06', 'Main DPS Totals', 'Main DPS Total Score sums each arcanist’s best individual score across every boss in the selected edition and division.']
+      ['06', 'Main DPS Totals', 'Current totals combine each Main DPS’s best approved scores for the three listed bosses, regardless of their original editions. The Anomaly Gallery tab totals all visible rerun bosses. Each portray division is ranked separately.']
     ],
     rulesFbItems: [
       ['01', 'Three Stages Per Cycle', 'Each game version features 3 distinct Focused Flashback stages; records are ranked independently per version and stage.'],
@@ -719,6 +721,8 @@ export const DICTS = {
     dailyJumpBtn: '定位榜单 ↗',
     totalsEyebrow: 'MAIN DPS AGGREGATE',
     totalsTitle: '主 C 总分榜',
+    currentThree: '本期三图',
+    totalsMethodCurrent: '每位主 C 在这三张图各取一次审核通过的最高分，相加计入总分。缺少成绩的地图按 0 分计。',
     totalsMethodScope: '按所选分区与塑造分组，汇总该主 C 在全部地图中的单图最高纪录之和。',
     totalsMethodZero: '全 0 塑造与全满塑造独立统计，不混算。',
     totalsMethodMerge: '多核心共同主 C 阵容会分别计入每位标注主 C 的对应地图最高分。',
@@ -752,7 +756,7 @@ export const DICTS = {
       ['03', '主 C 与完整阵容', '填写 1–4 名不重复的上阵角色；支持共同主 C（用 / 分隔），且所有主 C 必须包含在所填上阵配队内。'],
       ['04', '同队取最高分', '同一地图、同一塑造组、同一完整角色组合仅保留最高调查积分；同分时按服务器提交时间先者居前。'],
       ['05', '截图核验与隐私', '须上传清晰结算截图（支持 PNG/JPG/WebP；超过 5 MB 将自动压缩上传），截图仅本人与审核管理员通过临时签名查看，不对外公开。'],
-      ['06', '主 C 总分统计', '主 C 总分榜按分区与塑造分组，汇总该角色在所有地图中的个人最高单图纪录之和，便于横向评估版本表现。']
+      ['06', '主 C 总分统计', '本期三图按主 C 汇总榜上列出的三张地图各自的最高分，可跨版本。怪相档案单独汇总全部显示中的复刻地图。两个塑造组独立排名。']
     ],
     rulesFbItems: [
       ['01', '三个关卡', '每个游戏版本独立设置三个关卡，纪录不会跨版本或关卡比较。'],
