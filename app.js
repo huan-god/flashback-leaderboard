@@ -1540,7 +1540,7 @@ function compareFlashbackRecord(a, b) {
 }
 
 /* ==================== Lightweight Pure-Fetch Public REST & SWR Cache ==================== */
-const LIVE_SWR_CACHE_KEY = 'r1999-live-swr-v1';
+const LIVE_SWR_CACHE_KEY = 'r1999-live-swr-v2';
 const LIVE_SWR_TTL_MS = 24 * 60 * 60 * 1000;
 
 const loadedSlices = {
@@ -1613,6 +1613,19 @@ async function restLoadPages(table, orderKeys, select = '*', filterParams = '') 
   }
 }
 
+// Cross-cycle placements share one submission. Count each run only once in site-wide stats.
+function isInheritedFlashback(row) {
+  return Boolean(row.source_stage_id && row.source_stage_id !== row.stage_id);
+}
+
+function uniqueFlashbackRuns() {
+  const runs = new Map();
+  for (const row of state.fbRecords) {
+    if (!runs.has(row.id) || !isInheritedFlashback(row)) runs.set(row.id, row);
+  }
+  return [...runs.values()];
+}
+
 // Mirrors Supabase SQL view public.flashback_current_lineups + public.leaderboard_records locally in <2ms
 function expandFlashbackLineupVariantsLocal(row) {
   const members = Array.isArray(row?.team) ? row.team : [];
@@ -1673,7 +1686,7 @@ function deriveFlashbackLeaderboardFromApproved(subsRows, profilesRows, stagesRo
     byGroup.get(gk).push(item);
   }
 
-  const survivorsBySubId = new Map();
+  const survivorsByPlacement = new Map();
   for (const items of byGroup.values()) {
     for (const a of items) {
       if (a.chars && a.row.group_code !== 'max') {
@@ -1682,10 +1695,12 @@ function deriveFlashbackLeaderboardFromApproved(subsRows, profilesRows, stagesRo
         );
         if (dominated) continue;
       }
-      let agg = survivorsBySubId.get(a.row.id);
+      // A single run can win different lineup variants in its original and recurring stage.
+      const placement = `${a.row.stage_id}::${a.row.id}`;
+      let agg = survivorsByPlacement.get(placement);
       if (!agg) {
         agg = { row: a.row, stage: a.stage, version: a.version, slotSets: a.displayTeam.map((val) => new Set([val])) };
-        survivorsBySubId.set(a.row.id, agg);
+        survivorsByPlacement.set(placement, agg);
       } else {
         a.displayTeam.forEach((val, idx) => { if (agg.slotSets[idx]) agg.slotSets[idx].add(val); });
       }
@@ -1693,12 +1708,13 @@ function deriveFlashbackLeaderboardFromApproved(subsRows, profilesRows, stagesRo
   }
 
   const out = [];
-  for (const agg of survivorsBySubId.values()) {
+  for (const agg of survivorsByPlacement.values()) {
     const r = agg.row;
     out.push({
       id: r.id,
       player_id: r.player_id,
       stage_id: r.stage_id,
+      source_stage_id: r.source_stage_id || r.stage_id,
       group_code: r.group_code,
       team: agg.slotSets.map((set) => [...set].sort().join('/')),
       team_key: r.team_key,
@@ -2077,12 +2093,7 @@ async function ensureDataSlice(sliceName, { force = false, silentRender = false 
         retryTransient(() => restFetchJson('versions?select=id%2Ccode%2Clabel%2Ccreated_at%2Carchived_at%2Copens_at')),
         retryTransient(() => restFetchJson('stages?select=id%2Cversion_id%2Cstage_no%2Cname%2Cchallenge_id')),
         retryTransient(() => restFetchJson('historical_records?select=id%2Cstage_id%2Cgroup_code%2Cdisplay_order%2Ccarry_names%2Clineup_label%2Ccredited_player')),
-        restLoadPages(
-          'submissions',
-          ['id'],
-          'id,player_id,credited_profile_id,credited_player,source_history_id,stage_id,group_code,team,team_key,carry_name,rounds,created_at,related_url,resonance_ten,team_psychubes,team_resonance_codes',
-          'status=eq.approved&archived_at=is.null'
-        ),
+        restLoadPages('flashback_rank_entries', ['stage_id', 'id']),
         restLoadPages('profiles', ['id'], 'id,display_name')
       ]);
       const activeVersions = (fbVersionsRaw || []).filter((v) => !v.archived_at);
@@ -2093,7 +2104,7 @@ async function ensureDataSlice(sliceName, { force = false, silentRender = false 
       state.fbStages = fbStages || [];
       state.fbArchives = fbArchives || [];
       const profileNameById = new Map((fbProfiles || []).map((p) => [p.id, p.display_name]));
-      state.fbApprovedRecords = (fbSubmissionsRaw || []).map((row) => ({
+      state.fbApprovedRecords = (fbSubmissionsRaw || []).filter((row) => !isInheritedFlashback(row)).map((row) => ({
         ...row,
         display_name: row.credited_player || profileNameById.get(row.credited_profile_id || row.player_id) || ''
       }));
@@ -2563,7 +2574,7 @@ function findManeSitewidePeak() {
 function findFlashbackSitewidePeak() {
   const stageById = new Map(state.fbStages.map((s) => [s.id, s]));
   let best = null;
-  for (const rec of state.fbRecords) {
+  for (const rec of uniqueFlashbackRuns()) {
     const stage = stageById.get(rec.stage_id);
     if (!stage) continue;
     if (!best || compareFlashbackRecord(rec, best.rec) < 0) {
@@ -2854,7 +2865,7 @@ function renderMasthead() {
       </div>
       <div class="masthead-metrics" aria-label="${esc(t('fbMetricsAria', {}, lang))}">
         <div class="mstat-cell">
-          <strong>${state.fbRecords.length || '—'}</strong>
+          <strong>${uniqueFlashbackRuns().length || '—'}</strong>
           <small>${esc(t('metricRecords', {}, lang))}</small>
         </div>
         <div class="mstat-cell">
@@ -3417,7 +3428,7 @@ function openArcanistDossier(rawName) {
     const { psychubes } = extractRecordBuilds(r);
     tallyRun(r.team, r.carry, psychubes, true, r.score);
   }
-  for (const r of state.fbRecords) {
+  for (const r of uniqueFlashbackRuns()) {
     const { psychubes } = extractRecordBuilds(r);
     tallyRun(r.team, r.carry_name, psychubes, false, r.rounds);
   }
@@ -3622,7 +3633,7 @@ function openPsychubeDossier(rawPsy) {
     }
   };
   scanRecords(state.maneScores, (r) => r.carry);
-  scanRecords(state.fbRecords, (r) => r.carry_name);
+  scanRecords(uniqueFlashbackRuns(), (r) => r.carry_name);
 
   const topCarriers = [...carrierCounts.values()].sort((a, b) => b.count - a.count).slice(0, 6);
   const subName = !isEn(lang) && detail.en && detail.en !== detail.displayName ? detail.en : '';
@@ -3784,7 +3795,7 @@ function openInvestigatorDossier(playerName) {
   for (const list of fbGroups.values()) {
     list.sort(compareFlashbackRecord);
     list.forEach((rec, idx) => {
-      if (normKey(rec.display_name) !== targetKey) return;
+      if (isInheritedFlashback(rec) || normKey(rec.display_name) !== targetKey) return;
       canonicalHandle = rec.display_name || canonicalHandle;
       const rank = idx + 1;
       if (rank === 1) crowns += 1;
@@ -4953,6 +4964,10 @@ function renderFlashbackWorkspace() {
     .filter((r) => r.stage_id === state.fbStageId && r.group_code === state.fbGroup)
     .sort(compareFlashbackRecord);
   const stageFastest = ranked[0] || null;
+  const inheritedCount = ranked.filter(isInheritedFlashback).length;
+  const sourceVersions = new Map(state.fbStages.map((s) => [
+    s.id, state.fbVersions.find((v) => v.id === s.version_id)?.code
+  ]));
 
   const charEntries = collectBoardCharacters(ranked, state.fbRoleMode, (r) => r.carry_name, lang);
   const charLabelByKey = new Map(charEntries.map(([k, info]) => [k, info.label]));
@@ -5023,6 +5038,7 @@ function renderFlashbackWorkspace() {
     const tierClass = rank <= 3 ? `top-${rank} is-podium` : 'is-regular';
     const highlightClass = state.highlightRecordId === pid ? 'is-highlighted' : '';
     const localTag = localRecordBadgeHtml(record, lang);
+    const origin = isInheritedFlashback(record) ? sourceVersions.get(record.source_stage_id) : '';
     const isFast = Number(record.rounds) <= 2;
 
     return `
@@ -5032,6 +5048,7 @@ function renderFlashbackWorkspace() {
           <span class="player-name is-clickable is-player-name" data-open-player="${esc(record.display_name)}" role="button" tabindex="0">${esc(record.display_name)}</span>
           <div class="player-meta">
             <span title="${esc(formatDateTime(record.created_at, lang))}">${esc(formatMonthDayTime(record.created_at, lang))}</span>
+            ${origin ? `<span class="paper-tag dark" data-fb-inherited>${esc(L(`From ${origin}`, `${origin} 沿用`, lang))}</span>` : ''}
             ${safeLinkHtml(record.related_url, t('videoGuideLink', {}, lang))}
             ${record.group_code === 'zero' && record.resonance_ten ? resonanceBadgeHtml(lang) : ''}
             ${localTag}
@@ -5219,6 +5236,7 @@ function renderFlashbackWorkspace() {
                     </div>`).join('')}
                 </div>` : ''}
               <div class="boss-quick-glance">
+                ${inheritedCount ? `<span class="glance-active-chip">${esc(L(`${inheritedCount} returning records`, `沿用往期 ${inheritedCount} 条`, lang))}</span>` : ''}
                 ${state.fbGroup === 'zero' ? `<button type="button" class="resonance-tag" data-action="fb-resonance" aria-pressed="${resonanceOnly}">✦ ${esc(t('res10Filter', {}, lang))}</button>` : ''}
                 ${stageMech ? `<button type="button" class="mech-toggle-btn ${state.fbMechOpen ? 'active' : ''}" data-action="toggle-fb-mech" aria-expanded="${state.fbMechOpen}">${esc(state.fbMechOpen ? t('btnCollapseStageMech', {}, lang) : t('btnExpandStageMech', {}, lang))}</button>` : ''}
                 ${stageWikiUrl ? `<a class="text-link-btn" href="${esc(stageWikiUrl)}" target="_blank" rel="noopener noreferrer">${esc(t('stageWikiLink', {}, lang))}</a>` : ''}
@@ -5486,6 +5504,7 @@ function renderFlashbackPlayers() {
   for (const list of fbBoards.values()) {
     list.sort(compareFlashbackRecord);
     list.forEach((rec, idx) => {
+      if (isInheritedFlashback(rec)) return;
       const k = normKey(rec.display_name);
       if (!k) return;
       let m = fbMetaByPlayer.get(k);

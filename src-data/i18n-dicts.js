@@ -235,7 +235,7 @@ export const DICTS = {
       ['06', 'Main DPS Totals', 'Current totals combine each Main DPS’s best approved scores for the three listed bosses, regardless of their original editions. The Anomaly Gallery tab totals all visible rerun bosses. Each portray division is ranked separately.']
     ],
     rulesFbItems: [
-      ['01', 'Three Stages Per Cycle', 'Each game version features 3 distinct Focused Flashback stages; records are ranked independently per version and stage.'],
+      ['01', 'Three Stages Per Cycle', 'Each cycle has three stages. Stage III of 4.2 includes approved records from Stage I of 4.1 with their original submission times. Returning and new records follow the same ranking rules.'],
       ['02', 'Two Portray Divisions', 'All P0 and Max Portray (P5) compete in separate divisions, with an optional Resonance Lv. 10 (R10) tag for All P0 clears.'],
       ['03', '0–6 Round Window', 'Only verified clears between 0 and 6 rounds are eligible. A clear result screenshot is required for moderator review.'],
       ['04', 'Lineup Deduplication', 'Submit the Main DPS and complete deployed lineup. Team order does not create separate entries, and Main DPS designation does not split the board.'],
@@ -759,7 +759,7 @@ export const DICTS = {
       ['06', '主 C 总分统计', '本期三图按主 C 汇总榜上列出的三张地图各自的最高分，可跨版本。怪相档案单独汇总全部显示中的复刻地图。两个塑造组独立排名。']
     ],
     rulesFbItems: [
-      ['01', '三个关卡', '每个游戏版本独立设置三个关卡，纪录不会跨版本或关卡比较。'],
+      ['01', '三个关卡', '每期三关各自排名。4.2 第三关沿用 4.1 第一关已审核通过的成绩，保留原提交时间。标注「4.1 沿用」的成绩与本期投稿按同一规则排名。'],
       ['02', '两种塑造', '全 0 塑造与全满塑造分榜比较。队伍内所有参战角色必须符合所选塑造组规则。'],
       ['03', '零至六回合', '只能提交 0、1、2、3、4、5、6 回合的有效成绩，须上传通关截图供管理员核验。'],
       ['04', '阵容识别', '提交主 C 与实际上场的完整队伍。相同角色组合视为同队，与角色填写顺序无关；主 C 并不拆分榜单。'],
