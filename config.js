@@ -4,7 +4,7 @@ window.LEADERBOARD_CONFIG = {
   supabaseAnonKey: 'sb_publishable_b3t-M_Vci6qbEgWOQW9B6g_WsCl_yPG',
   defaultLang: 'zh',
   offlineFirst: false,
-  assetVersion: '20261212-fb3',
+  assetVersion: '20261213-fbw1',
   issueMeta: {
     version: '4.2',
     title: '荒野或仙境',

@@ -1,4 +1,17 @@
 const characterKey = (name) => String(name ?? '').normalize('NFKC').trim().toLowerCase();
+// Only canonical, stand-alone Flashback wildcard slots are repeatable.
+const repeatableSlots = new Set(['任意角色', '任意生存', '任意拐位']);
+export const isFlashbackWildcard = (slot) => repeatableSlots.has(characterKey(slot));
+
+// Both inputs are sorted canonical names. Consume each matching slot only once.
+export function isSmallerLineup(smaller, larger) {
+  if (smaller.length >= larger.length) return false;
+  let next = 0;
+  for (const name of larger) {
+    if (smaller[next] === name) next++;
+  }
+  return next === smaller.length;
+}
 const choicesFor = (team) => team.map((slot) => String(slot ?? '').split(/[/／]/).map((name) => name.trim()));
 
 function resolveLang(lang) {
@@ -14,6 +27,7 @@ const LINEUP_ERRORS = {
     slotCount: 'Please enter 1–4 deployed arcanist slots.',
     slotLength: 'Each lineup slot may contain at most 40 characters.',
     multiFlex: 'Please place "/" flex alternatives in only one lineup slot.',
+    wildcardMix: 'Select a wildcard on its own, without "/" alternatives.',
     emptyChoice: 'Please enter an arcanist name on both sides of "/".',
     duplicate: 'Duplicate arcanists are not allowed in the lineup or flex alternatives.'
   },
@@ -21,6 +35,7 @@ const LINEUP_ERRORS = {
     slotCount: '请填写 1—4 个出战位置。',
     slotLength: '每个出战位置最多填写 40 个字符。',
     multiFlex: '请将 / 备选填写在同一个出战位置。',
+    wildcardMix: '任意位需单独选择，不能与 / 备选混用。',
     emptyChoice: '请填写 / 两侧的角色名。',
     duplicate: '配队和备选里不能重复填写同一角色。'
   }
@@ -34,7 +49,10 @@ export function validateLineup(team, lang) {
   if (slots.filter((choices) => choices.length > 1).length > 1) {
     throw new Error(messages.multiFlex);
   }
-  const names = slots.flat().map(characterKey);
+  if (slots.some((choices) => choices.length > 1 && choices.some(isFlashbackWildcard))) {
+    throw new Error(messages.wildcardMix);
+  }
+  const names = slots.flat().map(characterKey).filter((name) => !isFlashbackWildcard(name));
   if (names.some((name) => !name)) throw new Error(messages.emptyChoice);
   if (new Set(names).size !== names.length) throw new Error(messages.duplicate);
 }
@@ -80,11 +98,12 @@ export function chooseWinners(rows) {
   const best = [...map.values()];
   const winners = new Map();
   for (const {row, characters, displayed} of best) {
-    if (characters && best.some((other) => other.characters &&
+    if (row.group_code !== 'max' && characters && best.some((other) => other.characters &&
       other.row.stage_id === row.stage_id && other.row.group_code === row.group_code &&
-      other.characters.length < characters.length && other.characters.every((name) => characters.includes(name)))) continue;
-    if (!winners.has(row.id)) winners.set(row.id, {row, choices: displayed.map(() => new Set())});
-    displayed.forEach((name, index) => winners.get(row.id).choices[index].add(name));
+      isSmallerLineup(other.characters, characters))) continue;
+    const placement = JSON.stringify([row.stage_id, row.id]);
+    if (!winners.has(placement)) winners.set(placement, {row, choices: displayed.map(() => new Set())});
+    displayed.forEach((name, index) => winners.get(placement).choices[index].add(name));
   }
   return [...winners.values()]
     .map(({row, choices}) => ({...row, team: choices.map((names) => [...names].sort().join('/'))}))

@@ -88,7 +88,7 @@ import {
   mountSubmissionProgress,
   showRejectionForm
 } from './submission-progress.js';
-import { canonicalTeam, validateLineup } from './flashback-logic.mjs';
+import { canonicalTeam, isFlashbackWildcard, isSmallerLineup, validateLineup } from './flashback-logic.mjs';
 import {
   beijingDayRange,
   beijingTime,
@@ -448,8 +448,13 @@ function resetModalBuildState(team = [], carryStr = '', psychubes = [], resonanc
   }
 }
 
+function isFlashbackBuilder() {
+  return Boolean($('#fbSubmitForm, #fbEditForm'));
+}
+
 function readTeamBuilderSubmission() {
   const lang = getLang();
+  const flashback = isFlashbackBuilder();
   const team = [];
   const carries = [];
   const psychubes = [];
@@ -468,6 +473,7 @@ function readTeamBuilderSubmission() {
     }
     if (Array.from(rawChar).length > 40) throw new Error(t('errSlotNameTooLong', {}, lang));
     for (const name of splitSlotChoices(rawChar)) {
+      if (flashback && isFlashbackWildcard(rawChar)) continue;
       const key = canonicalCharacterKey(name);
       if (seenKeys.has(key)) {
         throw new Error(t('errDuplicateMember', { name: displayCharacterName(name, lang) }, lang));
@@ -487,6 +493,7 @@ function readTeamBuilderSubmission() {
   if (!carries.length) {
     throw new Error(t('errCarryRequired', {}, lang));
   }
+  if (flashback) validateLineup(team, lang);
   const hasPsychubes = psychubes.some(Boolean);
   const hasResonance = resonanceCodes.some(Boolean);
   return {
@@ -646,17 +653,12 @@ function hydrateFromOfflineSnapshot() {
   const fbStages = cloneSnapshotList(snap.fbStages);
   const stageById = new Map(fbStages.map((s) => [s.id, s]));
 
-  const fbByLineup = new Map();
-  const allFbCandidates = [...cloneSnapshotList(snap.fbRecords), ...localFb];
-  for (const row of allFbCandidates) {
-    const teamKey = row.team_key || canonicalTeam(row.team || []);
-    const key = `${row.stage_id}::${row.group_code}::${teamKey}`;
-    const prev = fbByLineup.get(key);
-    if (!prev || compareFlashbackRecord(row, prev) < 0) {
-      fbByLineup.set(key, row);
-    }
-  }
-  const fbRecords = [...fbByLineup.values()];
+  // Snapshots contain displayed teams. Keep single-cell archive shorthand opaque.
+  const savedFb = cloneSnapshotList(snap.fbRecords);
+  const fbRecords = localFb.length ? deriveFlashbackLeaderboardFromApproved([
+    ...savedFb.map((r) => !r.player_id && r.team?.length === 1 ? {...r, source_history_id: r.id} : r),
+    ...localFb
+  ], [], fbStages, fbVersions) : savedFb;
 
   // Merge local Flashback players & carries cleanly
   const fbPlayers = cloneSnapshotList(snap.fbPlayers);
@@ -964,8 +966,10 @@ function saveSubmitDraftFromForm(form) {
 /* ==================== Arcanist & Psychube Codex Pickers ==================== */
 function charactersInOtherSlots() {
   const used = new Map();
+  const flashback = isFlashbackBuilder();
   for (let i = 0; i < 4; i++) {
     if (i === charPickerState.slotIndex) continue;
+    if (flashback && isFlashbackWildcard(modalBuildState.chars[i])) continue;
     for (const name of splitSlotChoices(modalBuildState.chars[i])) used.set(canonicalCharacterKey(name), i + 1);
   }
   return used;
@@ -1092,6 +1096,7 @@ function renderCharPicker() {
             <button type="button" class="psy-chip" data-choose-char="${esc(wc.cn)}">${esc(isEn(lang) ? wc.en : wc.cn)}</button>
           `).join('')}
         </div>
+        ${isFlashbackBuilder() ? `<small class="field-hint">${esc(L('Wildcards can repeat across slots. Mark a named arcanist as Main DPS.', '三种任意位均可重复选择。请指定至少一名具体角色为主 C。', lang))}</small>` : ''}
         <div id="charPickerGrid" class="char-picker-grid" style="min-height:0;flex:1 1 auto"></div>
         <div class="char-custom-row" style="align-items:center">
           <small id="charPickerSelection" class="field-hint" role="status" style="flex:1;min-width:0;overflow-wrap:anywhere"></small>
@@ -1159,8 +1164,7 @@ function commitCharPickerChoices(choices) {
     }
   }
   const index = charPickerState.slotIndex;
-  const flashbackForm = $('#fbSubmitForm, #fbEditForm');
-  if (flashbackForm) {
+  if (isFlashbackBuilder()) {
     const proposedTeam = modalBuildState.chars.map((value, i) => i === index ? slot : value).filter(Boolean);
     validateLineup(proposedTeam, lang);
   }
@@ -1669,7 +1673,6 @@ function deriveFlashbackLeaderboardFromApproved(subsRows, profilesRows, stagesRo
         stage: st,
         version: ver,
         chars: v.chars,
-        charSet: v.chars ? new Set(v.chars) : null,
         displayTeam: v.displayTeam
       };
       const prev = bestByVariantKey.get(vKey);
@@ -1691,7 +1694,7 @@ function deriveFlashbackLeaderboardFromApproved(subsRows, profilesRows, stagesRo
     for (const a of items) {
       if (a.chars && a.row.group_code !== 'max') {
         const dominated = items.some((b) =>
-          b.chars && b.chars.length < a.chars.length && b.chars.every((ch) => a.charSet.has(ch))
+          b.chars && isSmallerLineup(b.chars, a.chars)
         );
         if (dominated) continue;
       }
@@ -1721,7 +1724,8 @@ function deriveFlashbackLeaderboardFromApproved(subsRows, profilesRows, stagesRo
       carry_name: r.carry_name,
       rounds: r.rounds,
       created_at: r.created_at,
-      display_name: r.credited_player || profileById.get(r.player_id) || '',
+      display_name: r.credited_player || profileById.get(r.player_id) || r.display_name || '',
+      ...(r.isLocal ? { isLocal: true } : {}),
       stage_no: agg.stage.stage_no,
       stage_name: agg.stage.name,
       version_id: agg.stage.version_id,
@@ -6930,7 +6934,6 @@ async function handleFbSubmit(form) {
     throw new Error(L('Selected cycle and stage do not match.', '所选版本与关卡不匹配。', lang));
   }
   const built = readTeamBuilderSubmission();
-  validateLineup(built.team, lang);
   const related_url = parseHttpUrl(fd.get('relatedUrl')) || null;
 
   let prepared = null;

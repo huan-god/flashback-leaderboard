@@ -238,7 +238,7 @@ export const DICTS = {
       ['01', 'Three Stages Per Cycle', 'Each cycle has three stages. Stage III of 4.2 includes approved records from Stage I of 4.1 with their original submission times. Returning and new records follow the same ranking rules.'],
       ['02', 'Two Portray Divisions', 'All P0 and Max Portray (P5) compete in separate divisions, with an optional Resonance Lv. 10 (R10) tag for All P0 clears.'],
       ['03', '0–6 Round Window', 'Only verified clears between 0 and 6 rounds are eligible. A clear result screenshot is required for moderator review.'],
-      ['04', 'Lineup Deduplication', 'Submit the Main DPS and complete deployed lineup. Team order does not create separate entries, and Main DPS designation does not split the board.'],
+      ['04', 'Lineup Deduplication', 'Each wildcard type can fill multiple slots. Its type and count matter. Named arcanists cannot repeat. Choose a named Main DPS. Slot order and Main DPS selection do not split the board. In All P0 only, a smaller lineup takes precedence when all its slots are present in a larger one.'],
       ['05', 'Sole Record Holder', 'Only the fewest-round clear for a given lineup stays on the board; ties are decided by earliest server submission timestamp.'],
       ['06', 'Holdings Count', 'Cycle holdings count currently retained records; all-time holdings deduplicate identical division + lineup clears on returning stages.']
     ],
@@ -762,7 +762,7 @@ export const DICTS = {
       ['01', '三个关卡', '每期三关各自排名。4.2 第三关沿用 4.1 第一关已审核通过的成绩，保留原提交时间。标注「4.1 沿用」的成绩与本期投稿按同一规则排名。'],
       ['02', '两种塑造', '全 0 塑造与全满塑造分榜比较。队伍内所有参战角色必须符合所选塑造组规则。'],
       ['03', '零至六回合', '只能提交 0、1、2、3、4、5、6 回合的有效成绩，须上传通关截图供管理员核验。'],
-      ['04', '阵容识别', '提交主 C 与实际上场的完整队伍。相同角色组合视为同队，与角色填写顺序无关；主 C 并不拆分榜单。'],
+      ['04', '阵容识别', '任意角色、任意生存、任意拐位均可重复，按类型和数量区分。具体角色不能重复，主 C 须为具体角色。换站位或换主 C 仍算同队。仅全 0 塑造组优先展示少人队，前提是多人队包含少人队的全部角色和对应数量的同类任意位。'],
       ['05', '唯一保持者', '同队仅有回合最少者上榜；同回合数先提交者获胜。以数据库记录的提交时间为准，不受审核顺序影响。'],
       ['06', '上榜次数', '每期按该期榜单保留的成绩计数。同一期内掉榜的成绩从次数中扣除，历期合计对重复关卡的同塑造同阵容去重。']
     ],
