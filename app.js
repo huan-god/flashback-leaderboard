@@ -1,3 +1,4 @@
+import { selectProofArea } from './proof-crop.js';
 import {
   cleanStageDisplayName,
   formatBossCount,
@@ -125,12 +126,14 @@ async function ensureOfflineSnapshot() {
 }
 
 const scriptBundlePromises = new Map();
-function loadScriptBundle(relPath, getGlobal) {
+// The page and OCR bundle change together. Leave unrelated vendor and data caches intact.
+const appVersion = document.currentScript?.src ? new URL(document.currentScript.src).searchParams.get('v') : '';
+function loadScriptBundle(relPath, getGlobal, version = '') {
   const ready = getGlobal();
   if (ready) return Promise.resolve(ready);
   if (scriptBundlePromises.has(relPath)) return scriptBundlePromises.get(relPath);
   const promise = new Promise((resolve, reject) => {
-    const ver = String(globalThis.LEADERBOARD_CONFIG?.assetVersion || globalThis.__R1999_ASSET_VER__ || '').trim();
+    const ver = String(version || globalThis.LEADERBOARD_CONFIG?.assetVersion || globalThis.__R1999_ASSET_VER__ || '').trim();
     const s = document.createElement('script');
     s.src = ver ? `${relPath}?v=${encodeURIComponent(ver)}` : relPath;
     s.async = true;
@@ -151,7 +154,7 @@ function loadScriptBundle(relPath, getGlobal) {
   scriptBundlePromises.set(relPath, promise);
   return promise;
 }
-const loadOcrModule = () => loadScriptBundle('./ocr.bundle.js', () => globalThis.__R1999_OCR__);
+const loadOcrModule = () => loadScriptBundle('./ocr.bundle.js', () => globalThis.__R1999_OCR__, appVersion);
 const loadSupabaseVendor = () => loadScriptBundle('./supabase.bundle.js', () => globalThis.__R1999_SUPABASE__);
 
 const $ = (sel) => document.querySelector(sel);
@@ -203,14 +206,14 @@ function canvasToBlobAsync(canvas, mime, quality) {
   return new Promise((resolve) => canvas.toBlob(resolve, mime, quality));
 }
 
-async function prepareProofForUpload(file, lang = getLang()) {
+async function prepareProofForUpload(file, lang = getLang(), imageReady = null) {
   if (!file || !file.size) throw new Error(t('errProofRequired', {}, lang));
   const mime = resolveProofMime(file);
   if (!mime) throw new Error(t('errProofType', {}, lang));
   if (file.size > MAX_PROOF_RAW_BYTES) {
     throw new Error(L('Screenshot file exceeds 30 MB limit. Please trim or resize it first.', '截图文件超过 30 MB 上限，请先裁剪或压缩后再上传。', lang));
   }
-  const img = await decodeImageFile(file);
+  const img = await (imageReady || decodeImageFile(file));
   if (file.size <= MAX_PROOF_UPLOAD_BYTES) {
     return {
       uploadFile: file,
@@ -1425,7 +1428,7 @@ function renderUploadPreview(host, file, extraMeta = '') {
   if (!host || !file || !mime || file.size > MAX_PROOF_RAW_BYTES) return;
   activeUploadPreviewUrl = URL.createObjectURL(file);
   const clickHint = L('Click image to zoom', '点击图片可放大');
-  host.innerHTML = `<img src="${esc(activeUploadPreviewUrl)}" alt="${esc(L('Screenshot preview', '已选截图预览'))}" title="${esc(clickHint)}" /><span class="proof-upload-meta"></span>`;
+  host.innerHTML = `<img src="${esc(activeUploadPreviewUrl)}" alt="${esc(L('Screenshot preview', '已选截图预览'))}" title="${esc(clickHint)}" /><span class="proof-upload-info"><span class="proof-upload-meta"></span></span>`;
   updateUploadPreviewMeta(host, file, extraMeta);
   host.hidden = false;
 }
@@ -6371,127 +6374,186 @@ function readManeFields(fd, { forEdit = false } = {}) {
   return res;
 }
 
-function bindManeScreenshot(form, maps) {
-  const proof = form.querySelector('#mProof');
-  const note = form.querySelector('#mScreenshotStatus');
-  const preview = form.querySelector('#mProofPreview');
-  const mapField = form.elements.namedItem('map_id');
-  const scoreField = form.elements.namedItem('score');
-  let mapEdited = false;
+function bindProofRecognition(form, kind, applyResult) {
+  const mane = kind === 'mane';
+  const proof = form.elements.namedItem('proof');
+  const note = form.querySelector(mane ? '#mScreenshotStatus' : '#fbScreenshotStatus');
+  const preview = form.querySelector(mane ? '#mProofPreview' : '#fbProofPreview');
+  const undo = [];
   let request = 0;
-  let undoPrefill = [];
-  mapField.addEventListener('change', () => { mapEdited = true; });
   proof.addEventListener('change', async () => {
     const lang = getLang();
     const current = ++request;
-    form._preparedProof = null;
-    form._preparedProofPromise = null;
-    undoPrefill.reverse().forEach((undo) => undo());
-    undoPrefill = [];
+    form._preparedProof = form._preparedProofPromise = null;
+    while (undo.length) undo.pop()();
     refreshBuildSlotsGrid();
-
-    const file = proof.files[0];
     clearUploadPreview(preview);
-    if (!file || !file.size) {
-      note.textContent = '';
-      return;
-    }
-    const mime = resolveProofMime(file);
-    if (!mime) {
+    const file = proof.files[0];
+    note.textContent = '';
+    if (!file?.size) return;
+    if (!resolveProofMime(file)) {
       note.textContent = t('errProofType', {}, lang);
       return;
     }
     if (file.size > MAX_PROOF_RAW_BYTES) {
-      note.textContent = L('Screenshot file exceeds 30 MB limit. Please trim or resize it first.', '截图文件超过 30 MB 上限，请先裁剪或压缩后再上传。', lang);
+      note.textContent = L('Screenshot exceeds 30 MB. Resize it first.', '截图超过 30 MB，请先裁剪或压缩。', lang);
       return;
     }
+
     renderUploadPreview(preview, file);
-    note.textContent = file.size > MAX_PROOF_UPLOAD_BYTES
-      ? L('Screenshot > 5 MB: compressing for upload and analyzing…', '截图超过 5 MB，正在自动压缩并识别结算截图…', lang)
-      : L('Analyzing result screenshot…', '正在识别结算截图…', lang);
-
-    const prepPromise = prepareProofForUpload(file, lang);
-    form._preparedProofPromise = { sourceFile: file, promise: prepPromise };
-    const [prepOutcome, ocrOutcome] = await Promise.allSettled([prepPromise, loadOcrModule().then((m) => m.recognizeManeScreenshot(file))]);
-    if (!form.isConnected || request !== current) return;
-
-    if (prepOutcome.status === 'fulfilled') {
-      form._preparedProof = { sourceFile: file, ...prepOutcome.value };
-      if (prepOutcome.value.compressed) {
-        updateUploadPreviewMeta(
-          preview,
-          file,
-          L(`Auto-compressed to ${formatProofBytes(prepOutcome.value.finalSize)}`, `已自动压缩至 ${formatProofBytes(prepOutcome.value.finalSize)}`, lang)
-        );
+    const img = preview.querySelector('img');
+    const info = preview.querySelector('.proof-upload-info');
+    const scan = document.createElement('button');
+    scan.type = 'button';
+    scan.className = 'text-link-btn';
+    scan.textContent = L('Select area and retry', '框选重识别', lang);
+    const valid = () => form.isConnected && current === request && proof.files[0] === file;
+    const imageReady = new Promise((resolve, reject) => {
+      const loaded = () => img.naturalWidth ? resolve(img) :
+        reject(new Error(L('Unable to open the screenshot. Please choose another file.', '图片无法打开，请换一张截图。', lang)));
+      if (img.complete) loaded();
+      else {
+        img.addEventListener('load', loaded, {once:true});
+        img.addEventListener('error', loaded, {once:true});
       }
-    } else {
-      clearUploadPreview(preview);
-      note.textContent = prepOutcome.reason?.message || t('errProofSize', {}, lang);
-      return;
+    });
+    const prep = prepareProofForUpload(file, lang, imageReady);
+    form._preparedProofPromise = {sourceFile:file, promise:prep};
+
+    async function recognize(crop) {
+      if (!valid() || scan.disabled) return;
+      scan.disabled = true;
+      note.textContent = file.size > MAX_PROOF_UPLOAD_BYTES && !form._preparedProof
+        ? L('Compressing and analyzing…', '正在压缩和识别截图…', lang)
+        : L('Reading screenshot…', '正在识别截图…', lang);
+      const ocr = Promise.all([imageReady, loadOcrModule()]).then(([image, module]) =>
+        mane ? module.recognizeManeScreenshot(image, crop) : module.recognizeFlashbackScreenshot(image, crop)
+      );
+      const [prepared, result] = await Promise.allSettled([prep, ocr]);
+      if (!valid()) return;
+      if (prepared.status === 'rejected') {
+        clearUploadPreview(preview);
+        note.textContent = prepared.reason?.message || t('errProofSize', {}, lang);
+        return;
+      }
+      form._preparedProof = {sourceFile:file, ...prepared.value};
+      if (prepared.value.compressed) {
+        const size = formatProofBytes(prepared.value.finalSize);
+        updateUploadPreviewMeta(preview, file, L(`Compressed to ${size}`, `已压缩至 ${size}`, lang));
+      }
+      scan.disabled = false;
+      if (!scan.isConnected) info.append(scan);
+      if (result.status === 'rejected') {
+        note.textContent = L('Recognition failed to run. Retry or fill in manually.', '识别未能运行，可点「框选重识别」重试，或手动填写。', lang);
+      } else if (!result.value) {
+        note.textContent = mane
+          ? L('Select the full result screen with the score and team, or fill in manually.', '未认出结算页。请框选含积分和队伍的完整游戏画面，或手动填写。', lang)
+          : L('Select the full victory screen with stage and rounds, or fill in manually.', '未认出通关页。请框选含关卡和回合数的完整胜利画面，或手动填写。', lang);
+      } else {
+        note.textContent = applyResult(result.value, undo, lang);
+        if (crop) note.textContent += L(' Full image kept for review.', ' 投稿仍使用整张截图。', lang);
+        refreshBuildSlotsGrid();
+      }
     }
+    scan.onclick = () => selectProofArea(img, isEn(lang), recognize);
+    await recognize(null);
+  });
+}
 
-    const compSuffix = form._preparedProof?.compressed
-      ? L(` · Auto-compressed to ${formatProofBytes(form._preparedProof.finalSize)}`, ` · 已自动压缩至 ${formatProofBytes(form._preparedProof.finalSize)}`, lang)
-      : '';
-
-    if (ocrOutcome.status === 'rejected') {
-      note.textContent = L('Unable to parse this screenshot; please fill in manually.', '暂时无法识别这张截图，请手动填写。', lang) + compSuffix;
-      return;
+function fillRecognizedSlots(slots, undo, lang) {
+  let chars = 0, cubes = 0;
+  for (const [i, { character, psychube }] of slots.entries()) {
+    if (!character) continue;
+    const elsewhere = modalBuildState.chars.some(value => splitSlotChoices(value).some(
+      name => canonicalCharacterKey(name) === canonicalCharacterKey(character)
+    ));
+    if (!modalBuildState.chars[i] && !elsewhere) {
+      modalBuildState.chars[i] = character;
+      chars++;
+      undo.push(() => {
+        if (modalBuildState.chars[i] === character && !modalBuildState.carries[i] &&
+            !modalBuildState.psychubes[i] && !modalBuildState.resonanceCodes[i]) modalBuildState.chars[i] = '';
+      });
     }
-
-    const result = ocrOutcome.value;
-    if (!result) {
-      note.textContent = L('Could not auto-detect this layout. Please fill in fields manually.', '这张图的结算版式或关卡未识别，请手动填写。', lang) + compSuffix;
-      return;
+    if (psychube && modalBuildState.chars[i] === character && !modalBuildState.psychubes[i]) {
+      modalBuildState.psychubes[i] = psychube;
+      cubes++;
+      undo.push(() => {
+        if (modalBuildState.chars[i] === character && modalBuildState.psychubes[i] === psychube) {
+          modalBuildState.psychubes[i] = '';
+        }
+      });
     }
+  }
+  return L(`Added ${chars} arcanists and ${cubes} psychubes. Check the form before submitting.`,
+    `已补填 ${chars} 个角色、${cubes} 个心相，请核对后提交。`, lang);
+}
 
-    const match = result.mapName ? maps.find((map) => map.name.replace('饥谨', '饥馑') === result.mapName) : null;
+function bindManeScreenshot(form, maps) {
+  const map = form.elements.namedItem('map_id');
+  const score = form.elements.namedItem('score');
+  let mapEdited = false, scoreEdited = !!score.value;
+  map.addEventListener('change', () => { mapEdited = true; });
+  score.addEventListener('input', () => { scoreEdited = true; });
+  bindProofRecognition(form, 'mane', (result, undo, lang) => {
+    const match = maps.find(m => m.name.replace('饥谨', '饥馑') === result.mapName);
     if (match && !mapEdited) {
-      const previous = mapField.value;
-      mapField.value = match.id;
-      undoPrefill.push(() => {
-        if (!mapEdited && mapField.value === match.id) mapField.value = previous;
+      const previous = map.value;
+      map.value = match.id;
+      undo.push(() => {
+        if (!mapEdited && map.value === match.id) map.value = previous;
       });
     }
-    if (result.score && !scoreField.value) {
-      scoreField.value = result.score;
-      undoPrefill.push(() => {
-        if (scoreField.value === result.score) scoreField.value = '';
+    if (result.score && !scoreEdited) {
+      score.value = result.score;
+      undo.push(() => {
+        if (!scoreEdited && score.value === result.score) score.value = '';
       });
     }
-    for (const [i, { character, psychube }] of result.slots.entries()) {
-      if (!character) continue;
-      if (!modalBuildState.chars[i] && !modalBuildState.chars.includes(character)) {
-        modalBuildState.chars[i] = character;
-        undoPrefill.push(() => {
-          if (modalBuildState.chars[i] === character &&
-            !modalBuildState.carries[i] && !modalBuildState.psychubes[i] && !modalBuildState.resonanceCodes[i]) {
-            modalBuildState.chars[i] = '';
-          }
-        });
-      }
-      if (psychube && modalBuildState.chars[i] === character && !modalBuildState.psychubes[i]) {
-        modalBuildState.psychubes[i] = psychube;
-        undoPrefill.push(() => {
-          if (modalBuildState.chars[i] === character && modalBuildState.psychubes[i] === psychube) {
-            modalBuildState.psychubes[i] = '';
-          }
-        });
-      }
+    const points = result.score ? formatScore(result.score, lang) : L('Check score', '积分待确认', lang);
+    if (result.layout === 'score-only') {
+      return L(`Score only: ${points}. Use the results screen showing the team for review.`,
+        `仅识别到积分 ${points}。请换用包含队伍的完整结算截图，方便审核。`, lang);
     }
-    refreshBuildSlotsGrid();
-    const identifiedSlots = result.slots.filter((slot) => slot.character).length;
-    const identifiedPsychubes = result.slots.filter((slot) => slot.psychube).length;
-    const detectedBoss = result.mapName
-      ? displayBossName(result.mapName, lang)
-      : L('Boss TBD (select manually)', '首领待手选', lang);
-    const arcWord = identifiedSlots === 1 ? 'arcanist' : 'arcanists';
-    const psyWord = identifiedPsychubes === 1 ? 'psychube' : 'psychubes';
-    note.textContent = L(
-      `Detected: ${detectedBoss} · ${result.score ? formatScore(result.score, lang) : 'Score TBD'} · ${identifiedSlots} ${arcWord} / ${identifiedPsychubes} ${psyWord}. Verify and mark Main DPS.`,
-      `识别结果：${detectedBoss} · ${result.score ? formatScore(result.score, lang) + ' 分' : '积分待确认'} · ${identifiedSlots} 个角色 / ${identifiedPsychubes} 个心相。请核对表单，补填其余信息后提交。`,
-      lang
-    ) + compSuffix;
+    const boss = match ? displayBossName(match.name, lang) : L('Select boss', '请手选首领', lang);
+    const team = fillRecognizedSlots(result.slots, undo, lang);
+    return L(`Detected: ${boss} · ${points}. ${team}`, `识别结果：${boss} · ${points}。${team}`, lang);
+  });
+}
+
+function bindFlashbackScreenshot(form) {
+  const stage = form.elements.namedItem('stage');
+  const rounds = form.elements.namedItem('rounds');
+  const version = form.elements.namedItem('version');
+  let stageEdited = false, roundsEdited = rounds.value !== '';
+  stage.addEventListener('change', () => {
+    stageEdited = true;
+    delete form.dataset.ocrStageNumber;
+  });
+  rounds.addEventListener('change', () => { roundsEdited = true; });
+  bindProofRecognition(form, 'flashback', (result, undo, lang) => {
+    const detected = standardStages(version.value).find(entry => entry.stage_no === result.stage);
+    if (detected && !stageEdited) {
+      const previous = stage.value;
+      stage.value = detected.id;
+      form.dataset.ocrStageNumber = String(detected.stage_no);
+      undo.push(() => {
+        if (stageEdited) return;
+        delete form.dataset.ocrStageNumber;
+        if ([...stage.options].some(option => option.value === previous)) stage.value = previous;
+        else stage.selectedIndex = 0;
+      });
+    }
+    if (Number.isInteger(result.rounds) && !roundsEdited) {
+      rounds.value = String(result.rounds);
+      undo.push(() => {
+        if (!roundsEdited) rounds.value = '';
+      });
+    }
+    const label = detected ? localizeStageName(detected, lang) : L('Check stage', '关卡待确认', lang);
+    const count = result.rounds === null ? L('Check rounds', '回合待确认', lang) : formatRounds(result.rounds, lang);
+    const team = fillRecognizedSlots(result.slots, undo, lang);
+    return L(`Detected: ${label} · ${count}. ${team}`, `识别结果：${label} · ${count}。${team}`, lang);
   });
 }
 
@@ -6660,147 +6722,6 @@ function fbStageOptionsHtml(versionId, lang = getLang()) {
   return standardStages(versionId)
     .map((s) => `<option value="${esc(s.id)}"${s.id === state.fbStageId ? ' selected' : ''}>${esc(localizeStageName(s, lang))}</option>`)
     .join('');
-}
-
-function bindFlashbackScreenshot(form) {
-  const proof = form.elements.namedItem('proof');
-  const stage = form.elements.namedItem('stage');
-  const rounds = form.elements.namedItem('rounds');
-  const version = form.elements.namedItem('version');
-  const note = form.querySelector('#fbScreenshotStatus');
-  const preview = form.querySelector('#fbProofPreview');
-  let request = 0;
-  let stageEdited = false;
-  let roundsEdited = false;
-  let undoPrefill = [];
-
-  stage.addEventListener('change', () => {
-    stageEdited = true;
-    delete form.dataset.ocrStageNumber;
-  });
-  rounds.addEventListener('change', () => { roundsEdited = true; });
-
-  proof.addEventListener('change', async () => {
-    const lang = getLang();
-    const current = ++request;
-    form._preparedProof = null;
-    form._preparedProofPromise = null;
-    undoPrefill.reverse().forEach((undo) => undo());
-    undoPrefill = [];
-    refreshBuildSlotsGrid();
-    const file = proof.files[0];
-    clearUploadPreview(preview);
-    if (!file?.size) {
-      note.textContent = '';
-      return;
-    }
-    const mime = resolveProofMime(file);
-    if (!mime) {
-      note.textContent = t('errProofType', {}, lang);
-      return;
-    }
-    if (file.size > MAX_PROOF_RAW_BYTES) {
-      note.textContent = L('Screenshot file exceeds 30 MB limit. Please trim or resize it first.', '截图文件超过 30 MB 上限，请先裁剪或压缩后再上传。', lang);
-      return;
-    }
-    renderUploadPreview(preview, file);
-    note.textContent = file.size > MAX_PROOF_UPLOAD_BYTES
-      ? L('Screenshot > 5 MB: compressing for upload and analyzing…', '截图超过 5 MB，正在自动压缩并识别通关截图…', lang)
-      : L('Analyzing clear screenshot…', '正在识别通关截图…', lang);
-
-    const prepPromise = prepareProofForUpload(file, lang);
-    form._preparedProofPromise = { sourceFile: file, promise: prepPromise };
-    const [prepOutcome, ocrOutcome] = await Promise.allSettled([prepPromise, loadOcrModule().then((m) => m.recognizeFlashbackScreenshot(file))]);
-    if (!form.isConnected || current !== request) return;
-
-    if (prepOutcome.status === 'fulfilled') {
-      form._preparedProof = { sourceFile: file, ...prepOutcome.value };
-      if (prepOutcome.value.compressed) {
-        updateUploadPreviewMeta(
-          preview,
-          file,
-          L(`Auto-compressed to ${formatProofBytes(prepOutcome.value.finalSize)}`, `已自动压缩至 ${formatProofBytes(prepOutcome.value.finalSize)}`, lang)
-        );
-      }
-    } else {
-      clearUploadPreview(preview);
-      note.textContent = prepOutcome.reason?.message || t('errProofSize', {}, lang);
-      return;
-    }
-
-    const compSuffix = form._preparedProof?.compressed
-      ? L(` · Auto-compressed to ${formatProofBytes(form._preparedProof.finalSize)}`, ` · 已自动压缩至 ${formatProofBytes(form._preparedProof.finalSize)}`, lang)
-      : '';
-
-    if (ocrOutcome.status === 'rejected') {
-      note.textContent = L('Unable to parse this screenshot; please fill in manually.', '暂时无法识别这张截图，请手动填写。', lang) + compSuffix;
-      return;
-    }
-
-    const result = ocrOutcome.value;
-    if (!result) {
-      note.textContent = L('Could not auto-detect this clear screen. Please fill in manually.', '暂未识别这张图的通关画面，请手动填写。', lang) + compSuffix;
-      return;
-    }
-
-    const detectedStage = standardStages(version.value).find((entry) => entry.stage_no === result.stage);
-    if (detectedStage && !stageEdited) {
-      const previous = stage.value;
-      stage.value = detectedStage.id;
-      form.dataset.ocrStageNumber = String(detectedStage.stage_no);
-      undoPrefill.push(() => {
-        if (stageEdited) return;
-        delete form.dataset.ocrStageNumber;
-        if ([...stage.options].some((option) => option.value === previous)) stage.value = previous;
-        else stage.selectedIndex = 0;
-      });
-    }
-    if (result.rounds !== null && !roundsEdited) {
-      rounds.value = String(result.rounds);
-      undoPrefill.push(() => {
-        if (!roundsEdited) rounds.value = '';
-      });
-    }
-
-    let filledChars = 0;
-    let filledPsychubes = 0;
-    for (const [slot, { character, psychube }] of result.slots.entries()) {
-      if (!character) continue;
-      const elsewhere = modalBuildState.chars.some((value) => splitSlotChoices(value).some(
-        (name) => canonicalCharacterKey(name) === canonicalCharacterKey(character)
-      ));
-      if (!modalBuildState.chars[slot] && !elsewhere) {
-        modalBuildState.chars[slot] = character;
-        filledChars++;
-        undoPrefill.push(() => {
-          if (modalBuildState.chars[slot] === character && !modalBuildState.carries[slot] &&
-              !modalBuildState.psychubes[slot] && !modalBuildState.resonanceCodes[slot]) {
-            modalBuildState.chars[slot] = '';
-          }
-        });
-      }
-      if (psychube && modalBuildState.chars[slot] === character && !modalBuildState.psychubes[slot]) {
-        modalBuildState.psychubes[slot] = psychube;
-        filledPsychubes++;
-        undoPrefill.push(() => {
-          if (modalBuildState.chars[slot] === character && modalBuildState.psychubes[slot] === psychube) {
-            modalBuildState.psychubes[slot] = '';
-          }
-        });
-      }
-    }
-    if (filledChars || filledPsychubes) refreshBuildSlotsGrid();
-    else saveSubmitDraftFromForm(form);
-    const stageLabel = detectedStage ? localizeStageName(detectedStage, lang) : L('Stage TBD', '关卡待确认', lang);
-    const roundLabel = result.rounds === null ? L('Rounds TBD', '回合待确认', lang) : formatRounds(result.rounds, lang);
-    const arcWord = filledChars === 1 ? 'arcanist' : 'arcanists';
-    const psyWord = filledPsychubes === 1 ? 'psychube' : 'psychubes';
-    note.textContent = L(
-      `Detected: ${stageLabel} · ${roundLabel} · ${filledChars} ${arcWord} / ${filledPsychubes} ${psyWord}.`,
-      `识别结果：${stageLabel} · ${roundLabel}。已预填 ${filledChars} 个角色、${filledPsychubes} 个心相，请核对并补填其余信息。`,
-      lang
-    ) + compSuffix;
-  });
 }
 
 function openFbSubmitModal() {

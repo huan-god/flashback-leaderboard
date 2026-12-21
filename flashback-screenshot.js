@@ -1,11 +1,14 @@
-import {victoryTitles, roundDigits, knownCards, stageTitles, knownPsychubes} from './flashback-screenshot-signatures.js?v=20261123-flash-proof';
+import { identifyFlashbackSquad } from './squad-screenshot.js';
+import {victoryTitles, stageTitles} from './flashback-screenshot-signatures.js';
+
+import {roundShapes} from './flashback-round-shapes.js';
 
 const titleColumns = 24;
 const titleRows = 8;
 
 function detectContentBounds(image) {
-  const natW = image.naturalWidth;
-  const natH = image.naturalHeight;
+  const natW = image.naturalWidth || image.width;
+  const natH = image.naturalHeight || image.height;
   const probeW = Math.min(400, natW);
   const probeH = Math.max(1, Math.round(natH * probeW / natW));
   const probe = document.createElement('canvas');
@@ -49,7 +52,7 @@ function detectContentBounds(image) {
   const sy = Math.round(top * natH / probeH);
   const sw = Math.round((right + 1) * natW / probeW) - sx;
   const sh = Math.round((bottom + 1) * natH / probeH) - sy;
-  if (sw < 480 || sh < 260) return {x: 0, y: 0, w: natW, h: natH};
+  if (sw < 360 || sh < 190) return {x: 0, y: 0, w: natW, h: natH};
   return {x: sx, y: sy, w: sw, h: sh};
 }
 
@@ -64,18 +67,25 @@ function pixelsFor(image, rect) {
   const stride = width + 1;
   const bright = new Uint32Array(stride * (height + 1));
   const shade = new Uint8Array(width * height);
+  const histogram = new Uint32Array(256);
+  for (let i = 0; i < shade.length; i++) {
+    const p = 4 * i;
+    shade[i] = 0.299 * data[p] + 0.587 * data[p+1] + 0.114 * data[p+2];
+    histogram[shade[i]]++;
+  }
+  // The brightest 0.2% of pixels estimate the white level of a dimmed capture.
+  let white = 255, n = 0;
+  while (white > 90 && (n += histogram[white]) < shade.length * 0.002) white--;
+  const threshold = Math.round(white * 0.67);
   for (let y = 0; y < height; y++) {
     let sum = 0;
     for (let x = 0; x < width; x++) {
-      const i = y * width + x;
-      const p = i * 4;
-      shade[i] = 0.299 * data[p] + 0.587 * data[p + 1] + 0.114 * data[p + 2];
-      sum += shade[i] >= 166 ? 1 : 0;
+      sum += shade[y * width + x] >= threshold ? 1 : 0;
       const j = (y + 1) * stride + x + 1;
       bright[j] = sum + bright[j - stride];
     }
   }
-  return {width, height, data, shade, bright, stride, scale};
+  return {width, height, data, shade, bright, stride, scale, white};
 }
 
 function brightCount(pixels, left, top, right, bottom) {
@@ -84,26 +94,28 @@ function brightCount(pixels, left, top, right, bottom) {
     bright[bottom * stride + left] + bright[top * stride + left];
 }
 
-function titleInkError(pixels, box, template, limit = Infinity, measured = null) {
-  const {x,y,w,h} = box;
-  let error = 0;
+function titleInkError(pixels, {x,y,w,h}, limit) {
+  // Compute each cell only once, irrespective of the number of title samples.
+  const errors = new Int16Array(titleTemplates.length);
   let i = 0;
+  let best = 0;
   for (let row = 0; row < titleRows; row++) {
     const top = y + Math.floor(row * h / titleRows);
     const bottom = y + Math.floor((row + 1) * h / titleRows);
-    for (let col = 0; col < titleColumns; col++) {
+    for (let col = 0; col < titleColumns; col++, i++) {
       const left = x + Math.floor(col * w / titleColumns);
       const right = x + Math.floor((col + 1) * w / titleColumns);
       const count = brightCount(pixels, left, top, right, bottom);
       const actual = Math.round(15 * count / ((right - left) * (bottom - top)));
-      if (measured) measured.push(actual);
-      else {
-        error += Math.abs(actual - template[i++]);
-        if (error > limit) return error;
+      best = Infinity;
+      for (let k = 0; k < errors.length; k++) {
+        errors[k] += Math.abs(actual - titleTemplates[k][i]);
+        if (errors[k] < best) best = errors[k];
       }
+      if (best >= limit) return best;
     }
   }
-  return error;
+  return best;
 }
 
 const titleTemplates = victoryTitles.map((row) => Array.from(row, (v) => Number.parseInt(v, 16)));
@@ -115,13 +127,17 @@ function findVictoryTitle(pixels) {
     const {x,y,w,h} = box;
     if (x < 0 || y < 0 || x + w >= width || y + h >= height) return;
     const density = brightCount(pixels, x, y, x + w, y + h) / (w * h);
-    if (density < 0.14 || density > 0.62) return;
-    for (const template of titleTemplates) {
-      const error = titleInkError(pixels, box, template, bestError);
-      if (error < bestError) {
-        bestError = error;
-        best = box;
-      }
+    if (density < 0.12 || density > 0.4) return;
+    // The four white characters sit on an isolated line with dark space above.
+    const top = Math.max(0, y - Math.round(h / 4));
+    if (y > top && brightCount(pixels,x,top,x+w,y) > w * (y - top) * 0.08) return;
+    const q = Math.floor(w / 4);
+    if (brightCount(pixels,x,y,x+q,y+h) < q*h*0.07 ||
+        brightCount(pixels,x+w-q,y,x+w,y+h) < q*h*0.07) return;
+    const error = titleInkError(pixels,box,bestError);
+    if (error < bestError) {
+      bestError = error;
+      best = box;
     }
   }
   const minW = Math.max(48, Math.round(Math.min(width * 0.09, height * 0.22)));
@@ -143,7 +159,7 @@ function findVictoryTitle(pixels) {
       }
     }
   }
-  return bestError <= titleColumns * titleRows * 1.85 ? best : null;
+  return bestError <= titleColumns * titleRows * 2.04 ? best : null;
 }
 
 function relativeBox(anchor, x, y, w, h) {
@@ -175,7 +191,7 @@ function hasStageTitle(pixels, title) {
   for (const dx of [-0.105,-0.09,-0.075]) {
     const region=relativeBox(title,dx,0.603,0.375,0.147);
     if (!boxFits(pixels,region)) continue;
-    for (const threshold of [112,127]) {
+    for (const threshold of [0.46 * pixels.white, 0.51 * pixels.white, 0.41 * pixels.white]) {
       const signature = stageTitleSignature(pixels, region, threshold);
       const ink = signature.reduce((total, value) => total + value, 0);
       if (ink >= signature.length && findClosest(signature, stageTitles, 2.5, 0)) return true;
@@ -189,40 +205,78 @@ function stageNumber(pixels, anchor, threshold) {
   if (!boxFits(pixels, box)) return null;
   const strokes = [];
   let previous = false;
+  let run = 0;
   for (let x = box.x; x < box.x + box.w; x++) {
     let ink = 0;
     for (let y = box.y; y < box.y + box.h; y++) if (pixels.shade[y*pixels.width+x] >= threshold) ink++;
     const drawn = ink >= box.h * 0.52;
     if (drawn && !previous) strokes.push(x);
+    run = drawn ? run + 1 : 0;
+    if (run > Math.max(3, anchor.w * 0.028)) return null;
     previous = drawn;
   }
   if (strokes.length < 1 || strokes.length > 3) return null;
+  const first = (strokes[0] - anchor.x) / anchor.w;
+  if (first < 0.405 || first > 0.483) return null;
   const gaps = strokes.slice(1).map((x,i)=>x-strokes[i]);
   if (gaps.some((gap) => gap < anchor.w * 0.028 || gap > anchor.w * 0.066)) return null;
   return strokes.length;
 }
 
-function binaryGlyph(pixels, box, threshold) {
-  let left=box.x+box.w, top=box.y+box.h, right=box.x-1, bottom=box.y-1;
+function readStage(pixels,title) {
+  // Small, anti-aliased Roman numerals are often darker than the stage name.
+  // Agree at several thresholds; abstain if stroke counts conflict.
+  const box=relativeBox(title,0.39,0.632,0.218,0.119);
+  if (!boxFits(pixels,box)) return null;
+  const levels=[];
   for (let y=box.y;y<box.y+box.h;y++) {
-    for (let x=box.x;x<box.x+box.w;x++) {
-      if (pixels.shade[y*pixels.width+x] < threshold) continue;
-      left=Math.min(left,x); right=Math.max(right,x); top=Math.min(top,y); bottom=Math.max(bottom,y);
+    for (let x=box.x;x<box.x+box.w;x++) levels.push(pixels.shade[y*pixels.width+x]);
+  }
+  levels.sort((a,b)=>a-b);
+  const bg=levels[Math.floor(levels.length*0.4)];
+  const peak=levels[Math.floor(levels.length*0.98)];
+  if (peak-bg < pixels.white*0.105) return null;
+  const votes = [0.37,0.45,0.53,0.61].map(f=>stageNumber(pixels,title,bg+(peak-bg)*f)).filter(Boolean);
+  if (votes.length<2 || votes.some(v=>v!==votes[0])) return null;
+  return votes[0];
+}
+
+// Read the glyph's antialiased ink, as a binary mask loses fine diagonals in
+// compressed 8-12 px text. Trim to ink bounds before resampling onto an 8x12 grid.
+function glyphSignature(pixels, box, threshold, floor, ceiling) {
+  const {x,y,w,h} = box;
+  const {width,shade} = pixels;
+  let left = x+w, right = x-1, top = y+h, bottom = y-1;
+  for (let xx=x; xx<x+w; xx++) {
+    let ink = false;
+    for (let yy=y; yy<y+h; yy++) {
+      if (shade[yy*width + xx] < threshold) continue;
+      ink = true;
+      left = Math.min(left,xx);
+      right = Math.max(right,xx);
+      top = Math.min(top,yy);
+      bottom = Math.max(bottom,yy);
+    }
+    if (!ink && right >= left) break; // gap before the following 回
+  }
+  const gw = right-left+1, gh = bottom-top+1;
+  if (gh<5 || gw<2 || gw>gh*1.2) return null;
+  const values = [];
+  // Softly clip dark background and average each cell with subpixel weights.
+  for (let row=0; row<12; row++) {
+    for (let col=0; col<8; col++) {
+      let sum = 0;
+      for (let dy=0; dy<3; dy++) {
+        const yy = top + Math.floor((row+(dy+0.5)/3)*gh/12);
+        for (let dx=0; dx<3; dx++) {
+          const xx = left + Math.floor((col+(dx+0.5)/3)*gw/8);
+          sum += Math.max(0, Math.min(1,(shade[yy*width+xx]-floor)/(ceiling-floor)));
+        }
+      }
+      values.push(Math.round(sum * 15 / 9));
     }
   }
-  const width=right-left+1, height=bottom-top+1;
-  if (height < 6 || width < 3 || width > height) return null;
-  const result=[];
-  for (let row=0;row<12;row++) {
-    const y0=top+Math.floor(row*height/12), y1=Math.max(y0+1,top+Math.floor((row+1)*height/12));
-    for (let col=0;col<8;col++) {
-      const x0=left+Math.floor(col*width/8), x1=Math.max(x0+1,left+Math.floor((col+1)*width/8));
-      let sum=0;
-      for (let y=y0;y<y1;y++) for(let x=x0;x<x1;x++) if (pixels.shade[y*pixels.width+x] >= threshold) sum++;
-      result.push(Math.round(15*sum/((x1-x0)*(y1-y0))));
-    }
-  }
-  return result;
+  return {left,top,gw,gh,values};
 }
 
 function findClosest(input, references, maximumError, minimumGap) {
@@ -237,79 +291,71 @@ function findClosest(input, references, maximumError, minimumGap) {
   return best && best[1]<=maximumError && (!next || next[1]-best[1]>=minimumGap) ? best : null;
 }
 
-function roundMatches(pixels, anchor) {
-  const matches=[];
-  for (const dx of [0.208,0.22,0.23]) {
-    const box=relativeBox(anchor,dx,0.267,0.096,0.137);
-    if (!boxFits(pixels,box)) continue;
-    for (const threshold of [152,170,187]) {
-      const glyph=binaryGlyph(pixels,box,threshold);
-      const best=glyph&&findClosest(glyph,roundDigits,1.75,0.26);
-      if (best) matches.push(best);
-    }
+function roundGlyphs(pixels, anchor) {
+  const box=relativeBox(anchor,0.207,0.266,0.146,0.161);
+  if (!boxFits(pixels,box)) return [];
+  const levels=[];
+  for (let y=box.y;y<box.y+box.h;y++) {
+    for (let x=box.x;x<box.x+box.w;x++) levels.push(pixels.shade[y*pixels.width+x]);
   }
-  matches.sort((a,b)=>a[1]-b[1]);
-  return matches;
+  levels.sort((a,b)=>a-b);
+  const bg=levels[Math.floor(levels.length*0.3)];
+  const peak=levels[Math.floor(levels.length*0.98)];
+  if (peak-bg<40) return [];
+  const out=[];
+  for (const fraction of [0.37,0.48,0.58]) {
+    const v=glyphSignature(pixels,box,bg+fraction*(peak-bg),bg+.1*(peak-bg),peak);
+    if (!v) continue;
+    const cx=(v.left+v.gw/2-anchor.x)/anchor.w, cy=(v.top+v.gh/2-anchor.y)/anchor.w;
+    if (cx<0.26 || cx>0.315 || cy<0.295 || cy>0.369 ||
+        v.gh<anchor.w*0.048 || v.gh>anchor.w*0.105 || v.gw>anchor.w*0.083) continue;
+    out.push(v.values);
+  }
+  return out;
 }
 
-function roundNumber(pixels, anchor) {
-  const matches=roundMatches(pixels,anchor);
-  return matches.length && !matches.some(([value,error])=>value!==matches[0][0] && error<=matches[0][1]+0.28)
-    ? Number(matches[0][0]) : null;
+function unitVector(values) {
+  const avg = values.reduce((s,v)=>s+v,0)/values.length;
+  const centered = values.map(v=>v-avg);
+  const norm = Math.hypot(...centered) || 1;
+  return centered.map(v=>v/norm);
 }
 
-function colorGrid(pixels, {x,y,w,h}) {
-  const values=[];
-  for (let row=0;row<9;row++) {
-    const top=y+Math.floor(row*h/9), bottom=y+Math.floor((row+1)*h/9);
-    for (let col=0;col<6;col++) {
-      const left=x+Math.floor(col*w/6), right=x+Math.floor((col+1)*w/6);
-      const totals=[0,0,0];
-      for (let yy=top;yy<bottom;yy++) for(let xx=left;xx<right;xx++) {
-        const start=(yy*pixels.width+xx)*4;
-        for(let channel=0;channel<3;channel++)totals[channel]+=pixels.data[start+channel];
-      }
-      const count=(bottom-top)*(right-left);
-      for(const total of totals)values.push(Math.round(total/count/17));
+// A second, smoothed reference compensates for the blur in resized chat previews.
+function softenedGlyph(values) {
+  return values.map((value,i)=>{
+    const x=i%8,y=Math.floor(i/8);
+    let sum=0;
+    for(let dx=-1;dx<=1;dx++) for(let dy=-1;dy<=1;dy++) {
+      if(x+dx<0 || x+dx>=8 || y+dy<0 || y+dy>=12) continue;
+      sum+=values[i+dx+dy*8]*(2-Math.abs(dx))*(2-Math.abs(dy));
     }
-  }
-  return values;
+    return sum/16;
+  });
 }
+const roundTemplates = roundShapes.map(group=>group.flatMap(hex=>{
+  const values=Array.from(hex,c=>Number.parseInt(c,16));
+  return [unitVector(values),unitVector(softenedGlyph(values))];
+}));
 
-function identifyCards(pixels, anchor) {
-  const rows = [0,0.211,0.107,0];
-  const choices = [];
-  for (let i=0;i<4;i++) {
-    let best = null;
-    let spot = 0;
-    for (const placement of [1.41,1.78]) {
-      const box=relativeBox(anchor,placement+i*0.6+0.10,0.185+rows[i],0.34,0.56);
-      if (!boxFits(pixels,box)) continue;
-      const match=findClosest(colorGrid(pixels,box),knownCards,1.25,0.8);
-      if (match && (!best || match[1]<best[1])) {
-        best=match;
-        spot=placement;
+function roundNumber(pixels,anchor) {
+  const glyphs = roundGlyphs(pixels,anchor).map(unitVector);
+  if (!glyphs.length) return null;
+  const scores = roundTemplates.map((refs,digit)=>{
+    let score = -1;
+    for (const shape of glyphs) {
+      for (const ref of refs) {
+        let correlation = 0;
+        for (let i=0; i<shape.length; i++) correlation += shape[i]*ref[i];
+        score = Math.max(score,correlation);
       }
     }
-    const character=best?.[0] || '';
-    const art = knownPsychubes.filter(([label]) => label.startsWith(character+'::'));
-    let psychube = '';
-    if (character && art.length) {
-      const centerX=spot+i*0.6+0.27;
-      const centerY=1.125+rows[i];
-      const matches=[];
-      for (const dx of [-0.019,0,0.019]) for (const dy of [-0.019,0,0.019]) {
-        const box=relativeBox(anchor,centerX+dx-0.057,centerY+dy-0.052,0.114,0.104);
-        if (box.w<6 || box.h<9 || !boxFits(pixels,box)) continue;
-        const match=findClosest(colorGrid(pixels,box),art,0.54,0.55);
-        if(match)matches.push(match);
-      }
-      matches.sort((a,b)=>a[1]-b[1]);
-      if (matches.length) psychube=matches[0][0].split('::')[1];
-    }
-    choices.push({character,psychube});
-  }
-  return choices;
+    return {digit,score};
+  });
+  scores.sort((a,b)=>b.score-a.score);
+  const [best,runnerUp]=scores;
+  // 7–9 are negative controls. Never turn them into a valid submission.
+  return best.digit<=6 && best.score>=0.62 && best.score-runnerUp.score>=0.075 ? best.digit : null;
 }
 
 async function decode(file) {
@@ -325,19 +371,17 @@ async function decode(file) {
 }
 
 export async function recognizeFlashbackScreenshot(file) {
-  const image=await decode(file);
-  if (image.naturalWidth<480 || image.naturalHeight<260) return null;
+  const image=file instanceof Blob ? await decode(file) : file;
+  if ((image.naturalWidth || image.width)<360 || (image.naturalHeight || image.height)<190) return null;
   const rect=detectContentBounds(image);
   const aspectRatio = rect.w / rect.h;
-  if (aspectRatio < 1.15 || aspectRatio > 3.1) return null;
+  if (aspectRatio < 0.9 || aspectRatio > 3.6) return null;
   const pixels=pixelsFor(image, rect);
   const title=findVictoryTitle(pixels);
   if (!title || !hasStageTitle(pixels,title)) return null;
-  const stageA=stageNumber(pixels,title,107);
-  const stageB=stageNumber(pixels,title,114);
   return {
-    stage:stageA===stageB?stageA:null,
+    stage:readStage(pixels,title),
     rounds:roundNumber(pixels,title),
-    slots:identifyCards(pixels,title)
+    slots:identifyFlashbackSquad(pixels,title)
   };
 }

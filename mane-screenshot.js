@@ -1,14 +1,11 @@
-import {mapSamples, digitSamples, portraitSamples, psychubeSamples} from './mane-screenshot-signatures.js?v=20261123-readout';
+import { identifyManeSquad } from './squad-screenshot.js';
+import {mapSamples, digitSamples} from './mane-screenshot-signatures.js';
 
 const frameWidth = 1600;
 const frameHeight = 900;
 const targetAspectRatio = frameWidth / frameHeight;
 const titleRegion = [1172, 73, 314, 62];
 const scoreRegion = [175, 407, 611, 87];
-const cardCenters = [266, 426, 586, 746];
-const portraitRegion = (x) => [x - 45, 559, 90, 146];
-const psychubeRegion = (x) => [x - 13, 801, 26, 25];
-
 function clampRegion([left, top, width, height]) {
   const x0 = Math.max(0, Math.round(left));
   const y0 = Math.max(0, Math.round(top));
@@ -71,10 +68,6 @@ function bestMatchWithScore(bestByLabel, maximumError, minimumGap) {
   return {label: best[0], error: best[1]};
 }
 
-function bestMatch(bestByLabel, maximumError, minimumGap) {
-  return bestMatchWithScore(bestByLabel, maximumError, minimumGap)?.label ?? '';
-}
-
 function closestWithError(values, samples, maximumError, minimumGap) {
   if (!values) return null;
   const bestByLabel = new Map();
@@ -87,62 +80,6 @@ function closestWithError(values, samples, maximumError, minimumGap) {
 
 function closest(values, samples, maximumError, minimumGap) {
   return closestWithError(values, samples, maximumError, minimumGap)?.label ?? '';
-}
-
-function foregroundRatio(context, region, threshold) {
-  const imgData = pixelsOf(context, region);
-  if (!imgData) return 0;
-  const {data} = imgData;
-  let count = 0;
-  const total = data.length / 4;
-  for (let p = 0; p < data.length; p += 4) {
-    if (Math.min(data[p], data[p + 1], data[p + 2]) >= threshold) count++;
-  }
-  return total ? count / total : 0;
-}
-
-function readPortrait(context, center, shiftX = 0, shiftY = 0) {
-  const [rawLeft, rawTop, width, height] = portraitRegion(center);
-  const left = rawLeft + shiftX;
-  const top = rawTop + shiftY;
-  const centered = closest(signature(context, [left, top, width, height], 6, 9), portraitSamples, 1.25, 1.35);
-  if (centered) return centered;
-
-  const bestByLabel = new Map();
-  const offsets = [-12, -6, 0, 6, 12];
-  for (const dx of offsets) {
-    for (const dy of offsets) {
-      const values = signature(context, [left + dx, top + dy, width, height], 6, 9);
-      if (!values) continue;
-      for (const [label, sample] of portraitSamples) {
-        const error = sampleDistance(values, sample);
-        bestByLabel.set(label, Math.min(error, bestByLabel.get(label) ?? Infinity));
-      }
-    }
-  }
-  return bestMatch(bestByLabel, 2.25, 0.5);
-}
-
-function readPsychube(context, center, shiftX = 0, shiftY = 0) {
-  const [rawLeft, rawTop, width, height] = psychubeRegion(center);
-  const left = rawLeft + shiftX;
-  const top = rawTop + shiftY;
-  const centered = closest(signature(context, [left, top, width, height], 6, 6), psychubeSamples, 1.35, 1.1);
-  if (centered) return centered;
-
-  const bestByLabel = new Map();
-  for (const dx of [-6, -3, 0, 3, 6]) {
-    for (const dy of [-6, -3, 0, 3, 6]) {
-      if (dx === 0 && dy === 0) continue;
-      const values = signature(context, [left + dx, top + dy, width, height], 6, 6);
-      if (!values) continue;
-      for (const [label, sample] of psychubeSamples) {
-        const error = sampleDistance(values, sample);
-        bestByLabel.set(label, Math.min(error, bestByLabel.get(label) ?? Infinity));
-      }
-    }
-  }
-  return bestMatch(bestByLabel, 1.45, 0.9);
 }
 
 function digitRegions(context, threshold) {
@@ -217,159 +154,228 @@ function readScoreExact(context, threshold) {
   return candidates.length === 1 ? candidates[0] : '';
 }
 
-function alignedDigitRegionsScaled(length, centerX, topY, scale) {
-  const pitch = 52.4 * scale;
-  const comma = 26.2 * scale;
-  const boxW = Math.max(12, Math.round(52 * scale));
-  const boxH = Math.max(24, Math.round(76 * scale));
-  const commas = Math.floor((length - 1) / 3);
-  const span = (length - 1) * pitch + commas * comma;
-  const y = Math.round(topY);
-  return Array.from({length}, (_, i) => {
-    const precedingCommas = commas - Math.floor((length - 1 - i) / 3);
-    const center = centerX - span / 2 + i * pitch + precedingCommas * comma;
-    return [Math.round(center - boxW / 2), y, boxW, boxH];
-  });
+// Thousands separators stay in the same position relative to the digits even
+// when the game UI moves. Use their spacing to recover scale and alignment.
+const scoreTemplates = digitSamples.map(([label, sample]) => [
+  label, Uint8Array.from(sample, (v) => Number.parseInt(v, 16))
+]);
+
+function scoreBand(context, summary) {
+  const [x, y, w, h] = summary ? [590, 172, 961, 302] : [24, 284, 960, 330];
+  const {data} = context.getImageData(x, y, w, h);
+  const value = new Uint8Array(w * h);
+  const red = new Uint8Array(w * h);
+  const histogram = new Uint32Array(256);
+  let count = 0;
+  for (let i = 0; i < value.length; i++) {
+    const p = i * 4;
+    value[i] = Math.min(data[p], data[p + 1], data[p + 2]);
+    histogram[value[i]]++;
+    if (data[p] > data[p+1] * 1.35 && data[p] - data[p + 2] > 36) {
+      red[i] = 1;
+      count++;
+    }
+  }
+  if (count < 1500) return null;
+  let white = 255, total = 0;
+  while (white > 0 && (total += histogram[white]) < 3000) white--;
+  return {x, y, w, h, value, red, white, queue: new Int32Array(value.length)};
 }
 
-function readScoreAdaptive(context, threshold) {
-  const searchRegion = [110, 350, 760, 190];
-  const [sLeft, sTop, sWidth, sHeight] = searchRegion;
-  const searchImg = pixelsOf(context, searchRegion);
-  if (!searchImg) return null;
-  const {data} = searchImg;
-
-  // Locate the strongest horizontal text band corresponding to score digits.
-  const rowCounts = new Int32Array(sHeight);
-  for (let y = 0; y < sHeight; y++) {
-    let rowCount = 0;
-    const rowBase = y * sWidth * 4;
-    for (let x = 0; x < sWidth; x++) {
-      const p = rowBase + x * 4;
-      if (Math.min(data[p], data[p + 1], data[p + 2]) >= threshold) rowCount++;
-    }
-    rowCounts[y] = rowCount;
-  }
-
-  let bestBand = null;
-  let y = 0;
-  while (y < sHeight) {
-    if (rowCounts[y] < 8) { y++; continue; }
-    const startY = y;
-    let totalInk = 0;
-    while (y < sHeight && rowCounts[y] >= 8) {
-      totalInk += rowCounts[y];
-      y++;
-    }
-    const bandH = y - startY;
-    if (bandH >= 40 && bandH <= 98 && (!bestBand || totalInk > bestBand.totalInk)) {
-      bestBand = {startY, endY: y - 1, bandH, totalInk};
-    }
-  }
-  if (!bestBand) return null;
-
-  const bandY0 = Math.max(0, bestBand.startY - 3);
-  const bandY1 = Math.min(sHeight, bestBand.endY + 4);
-  const bandSpanH = bandY1 - bandY0;
-
-  const colStats = Array.from({length: sWidth}, (_, x) => {
-    let count = 0;
-    let first = bandSpanH;
-    let last = 0;
-    for (let yy = bandY0; yy < bandY1; yy++) {
-      const p = (yy * sWidth + x) * 4;
-      if (Math.min(data[p], data[p + 1], data[p + 2]) < threshold) continue;
-      count++;
-      const relY = yy - bandY0;
-      first = Math.min(first, relY);
-      last = Math.max(last, relY);
-    }
-    return {count, first, last};
-  });
-
-  const components = [];
-  let start = -1;
-  for (let x = 0; x <= sWidth; x++) {
-    if ((colStats[x]?.count ?? 0) > 1) {
-      if (start < 0) start = x;
-      continue;
-    }
-    if (start < 0) continue;
-    const run = colStats.slice(start, x);
-    const first = Math.min(...run.map((c) => c.first));
-    const last = Math.max(...run.map((c) => c.last));
-    const w = x - start;
-    const h = last - first + 1;
-    if (h >= Math.max(36, bestBand.bandH * 0.62) && w >= 5 && w <= bestBand.bandH * 1.15) {
-      components.push({
-        left: sLeft + start,
-        right: sLeft + x,
-        top: sTop + bandY0 + first,
-        height: h
-      });
-    }
-    start = -1;
-  }
-
-  if (components.length < 4 || components.length > 10) return null;
-
-  const heights = components.map((c) => c.height).sort((a, b) => a - b);
-  const medH = heights[Math.floor(heights.length / 2)];
-  if (medH < 36 || medH > 96) return null;
-
-  const estScale = Math.max(0.55, Math.min(1.25, (medH / 0.90) / 76));
-  const candidateScales = Math.abs(estScale - 1.0) <= 0.05 ? [1.0] : [estScale, 1.0];
-  const firstX = components[0].left;
-  const lastX = components.at(-1).right;
-  const rawSpan = lastX - firstX;
-  const centerX = (firstX + lastX) / 2;
-  const tops = components.map((c) => c.top).sort((a, b) => a - b);
-  const medTop = tops[Math.floor(tops.length / 2)];
-
-  const lengthSet = new Set();
-  for (const cand of [components.length - 1, components.length, components.length + 1]) {
-    if (cand >= 4 && cand <= 10) lengthSet.add(cand);
-  }
-
-  let best = null;
-  for (const scale of candidateScales) {
-    const baseTop = medTop - Math.round(4 * scale);
-    for (const length of lengthSet) {
-      const baseRegions = alignedDigitRegionsScaled(length, centerX, baseTop, scale);
-      const predSpan = (baseRegions.at(-1)[0] + baseRegions.at(-1)[2]) - baseRegions[0][0];
-      if (Math.abs(predSpan - rawSpan) > 64 * scale) continue;
-
-      for (const dx of [-16, -8, -4, 0, 4, 8, 16]) {
-        for (const dy of [-5, 0, 5]) {
-          const regions = alignedDigitRegionsScaled(length, centerX + dx, baseTop + dy, scale);
-          let totalErr = 0;
-          let digits = '';
-          let ok = true;
-          for (const region of regions) {
-            const match = closestWithError(
-              signature(context, region, 13, 18, threshold),
-              digitSamples,
-              2.25,
-              0.44
-            );
-            if (!match) {
-              ok = false;
-              break;
-            }
-            digits += match.label;
-            totalErr += match.error;
-          }
-          if (!ok || !/^[1-9]\d{3,9}$/.test(digits)) continue;
-          const meanErr = totalErr / length;
-          if (!best || meanErr < best.meanErr) {
-            best = {score: digits, cx: centerX + dx, topY: baseTop + dy, meanErr, length, scale, dx, dy};
-          }
+function findCommas(band, threshold) {
+  const {w, h, value, red, queue} = band;
+  const pixels = new Uint8Array(value.length);
+  for (let i = 0; i < value.length; i++) pixels[i] = value[i] >= threshold;
+  const offsets = [-w-1, -w, -w+1, -1, 1, w-1, w, w+1];
+  const result = [];
+  for (let i = w; i < pixels.length - w; i++) {
+    if (!pixels[i]) continue;
+    let tail = 1, head = 0, left = w, right = 0, top = h, bottom = 0;
+    queue[0] = i;
+    pixels[i] = 0;
+    while (head < tail) {
+      const p = queue[head++], y = Math.floor(p / w), x = p - y * w;
+      left = Math.min(left, x);
+      right = Math.max(right, x);
+      top = Math.min(top, y);
+      bottom = Math.max(bottom, y);
+      for (const offset of offsets) {
+        const next = p + offset;
+        if (pixels[next]) {
+          pixels[next] = 0;
+          queue[tail++] = next;
         }
       }
     }
+    const width = right - left + 1, height = bottom - top + 1;
+    if (tail < 44 || tail > 540 || width < 6 || width > 24 || height < 7 ||
+        height > 44 || height < width * 0.6 || top < 61 || bottom > h - 2) continue;
+    const cx = (left + right + 1) / 2;
+    // Require red brushwork directly above the separator, not just white text.
+    let bg = 0;
+    for (let yy = top - 16; yy < top - 3; yy++) {
+      for (let xx = Math.floor(cx) - 7; xx < cx + 7; xx++) bg += red[yy*w+xx];
+    }
+    if (bg >= 40) result.push({cx, top, width});
   }
-  return best;
+  return result;
 }
+
+function scoreCell(band, cx, top, scaleX, scaleY, threshold) {
+  const {w, h, value} = band;
+  const width = Math.round(52 * scaleX), height = Math.round(76 * scaleY);
+  const left = Math.round(cx - width/2);
+  if (left < 0 || left + width > w || top < 0 || top + height > h) return null;
+  const grid = [];
+  for (let row = 0; row < 18; row++) {
+    const y0 = top + Math.floor(row * height / 18), y1 = top + Math.floor((row + 1) * height / 18);
+    for (let col = 0; col < 13; col++) {
+      const x0 = left + Math.floor(col * width / 13), x1 = left + Math.floor((col + 1) * width / 13);
+      let n = 0;
+      for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) n += value[y*w+x] >= threshold;
+      grid.push(Math.round(15 * n / ((x1-x0)*(y1-y0))));
+    }
+  }
+  let best = Infinity, second = Infinity, digit = '';
+  for (const [label, reference] of scoreTemplates) {
+    let sum = 0;
+    for (let i = 0; i < grid.length; i++) sum += Math.abs(grid[i] - reference[i]);
+    const error = sum / grid.length;
+    if (error < best) {
+      if (label !== digit) second = best;
+      best = error;
+      digit = label;
+    } else if (label !== digit) second = Math.min(second, error);
+  }
+  if (best > 2.55 || second - best < 0.32) return null;
+  return {digit, error: best};
+}
+
+function scoreAtCommas(band, commas, threshold, pitch) {
+  const {w, h, value} = band;
+  const a = commas[0], b = commas.at(-1);
+  if (pitch < 30 || pitch > 74) return null;
+  const scaleX = pitch / 52.4;
+  const x0 = Math.round(b.cx - 3.25 * pitch), x1 = Math.round(b.cx + 3.25 * pitch);
+  if (x0 < 1 || x1 >= w - 1) return null;
+  const commaY = Math.round((a.top + b.top) / 2);
+  const minY = Math.max(0, commaY - Math.round(scaleX * 83));
+  let startY = commaY;
+  for (let y = commaY - 1; y >= minY; y--) {
+    let count = 0;
+    for (let x = x0; x < x1; x++) count += value[y*w+x] >= threshold;
+    if (count < 10 * scaleX) break;
+    startY = y;
+  }
+  const scaleY = (commaY - startY) / 56;
+  if (scaleY < 0.52 || scaleY > 1.45 || Math.abs(scaleX - scaleY) > 0.38) return null;
+  const top = startY - Math.round(3.5 * scaleY);
+  if (top < 0 || top + 76 * scaleY >= h) return null;
+  // Reject a substring if another digit sits beyond either end.
+  function hasNeighbor(x) {
+    const start = Math.round(x - 0.48 * pitch), end = Math.round(x + 0.48 * pitch);
+    if (start < 0 || end > w) return true;
+    let ink = 0;
+    for (let y = startY + Math.round(26 * scaleY); y < commaY; y++) {
+      for (let xx = start; xx < end; xx++) ink += value[y*w+xx] >= threshold;
+    }
+    return ink > 100 * scaleX * scaleY;
+  }
+  if (hasNeighbor(x1 + 0.55 * pitch)) return null;
+  let leading = 0;
+  for (let i = 0; i < 4; i++) {
+    const center = a.cx - (0.75 + i) * pitch;
+    if (center - 0.46 * pitch < 0) return null;
+    let ink = 0;
+    for (let y = startY; y < commaY; y++) {
+      for (let x = Math.round(center - 0.46*pitch); x < center + 0.46*pitch; x++) ink += value[y*w+x] >= threshold;
+    }
+    if (ink < 80 * scaleX * scaleY) break;
+    leading++;
+  }
+  if (!leading || leading > 3 || hasNeighbor(a.cx - (0.75 + leading) * pitch)) return null;
+  const first = -leading - (commas.length - 1) * 3;
+  const digitCenter = (i) => b.cx + (i + 0.75 + 0.5 * Math.floor(i / 3)) * pitch;
+  let sum = 0, score = '';
+  for (let i = first; i < 3; i++) {
+    const center = digitCenter(i);
+    let hit = null;
+    for (const dx of [0,-1,1,-2,2]) {
+      const cell = scoreCell(band, center + dx, top, scaleX, scaleY, threshold);
+      if (cell && (!hit || cell.error < hit.error)) hit = cell;
+    }
+    if (!hit) return null;
+    sum += hit.error;
+    score += hit.digit;
+  }
+  const meanErr = sum / score.length;
+  if (meanErr > 1.95 || score[0] === '0') return null;
+  // When the first digit is covered by a black bar, the remaining suffix
+  // can still look valid. Expect the red paint to continue beside the digits.
+  if (score.length <= 8) {
+    let paint = 0;
+    const leftEdge = digitCenter(first);
+    for (let y = startY + Math.round(34 * scaleY); y < commaY; y++) {
+      for (let x = Math.round(leftEdge - 0.91 * pitch); x <= leftEdge - 0.58 * pitch; x++) {
+        paint += band.red[y*w+x];
+      }
+    }
+    if (paint < 26 * scaleX * scaleY) return null;
+  }
+  if (leading === 3) {
+    // A preceding separator would indicate a partially hidden leading group.
+    let punctuation = 0;
+    const leftComma = Math.round(a.cx - 3.5 * pitch);
+    for (let y = commaY; y < commaY + 11 * scaleY; y++) {
+      for (let x = leftComma - Math.round(5 * scaleX); x <= leftComma + 5 * scaleX; x++) {
+        punctuation += value[y*w+x] >= threshold;
+      }
+    }
+    if (punctuation > 45 * scaleX * scaleY) return null;
+  }
+
+  const centerX = (digitCenter(first) + digitCenter(2)) / 2;
+  return {score, shiftX: Math.round(band.x + centerX - 504), shiftY: band.y + top - 416, scaleX, scaleY, meanErr};
+}
+
+function readScoreAdaptive(context, summary) {
+  const band = scoreBand(context, summary);
+  if (!band) return null;
+  const votes = new Map();
+  const thresholds = summary ? [0.86, 0.91, 0.8, 0.95] : [0.57, 0.68, 0.49, 0.76];
+  for (const fraction of thresholds) {
+    const threshold = Math.round(band.white * fraction);
+    const commas = findCommas(band, threshold).sort((a,b) => a.cx - b.cx);
+    if (commas.length > 20) continue;
+    const hits = new Map();
+    for (const a of commas) {
+      const line = commas.filter((c) => Math.abs(c.top - a.top) <= 4);
+      for (const b of line) {
+        const pitch = (b.cx - a.cx) / 3.5;
+        if (pitch < 30 || pitch > 74) continue;
+        const left = line.find((c) => Math.abs(c.cx - a.cx + 3.5 * pitch) < 3);
+        const hit = scoreAtCommas(band, left ? [left, a, b] : [a, b], threshold, pitch);
+        if (hit) hits.set(hit.score, hit);
+      }
+    }
+    if (!hits.size) {
+      for (const comma of commas) {
+        const hit = scoreAtCommas(band, [comma], threshold, summary ? 44.5 : 52.4);
+        if (hit) hits.set(hit.score, hit);
+      }
+    }
+    if (hits.size !== 1) continue;
+    const hit = [...hits.values()][0];
+    if (votes.has(hit.score)) {
+      const previous = votes.get(hit.score);
+      return previous.meanErr <= hit.meanErr ? previous : hit;
+    }
+    votes.set(hit.score, hit);
+  }
+  return null;
+}
+
+
 
 function readScoreCandidate(context) {
   const exactA = readScoreExact(context, 125);
@@ -378,62 +384,72 @@ function readScoreCandidate(context) {
     return {score: exactA, shiftX: 0, shiftY: 0, exact: true, meanErr: 0};
   }
 
-  for (const [t1, t2] of [[125, 135], [112, 124]]) {
-    const a = readScoreAdaptive(context, t1);
-    if (!a) continue;
-    const b = readScoreAdaptive(context, t2);
-    if (b && a.score === b.score) {
-      return {
-        score: a.score,
-        shiftX: Math.round(a.cx - 504),
-        shiftY: Math.round(a.topY - 416),
-        exact: false,
-        meanErr: (a.meanErr + b.meanErr) / 2
-      };
-    }
-  }
-  return null;
+  return readScoreAdaptive(context, false);
 }
 
-function readMapNameCandidate(context, allowShifted = true) {
-  if (!context.allowTitle) return null;
-  const exact = closestWithError(signature(context.ctx, titleRegion, 28, 8, 140), mapSamples, 1.65, 1.0);
-  if (exact) {
-    return {mapName: exact.label, error: exact.error, dx: 0, dy: 0, exact: true};
+// Read the title window once. Summed-area tables avoid hundreds of canvas
+// readbacks when the window has moved or the map is not in the reference set.
+function titleMatcher(ctx) {
+  const [left, top, width, height] = titleRegion;
+  const padX = 70, padY = 26;
+  const w = width + 2*padX, h = height + 2*padY, stride = w + 1;
+  const {data} = ctx.getImageData(left-padX, top-padY, w, h);
+  const tables = new Map();
+  function tableFor(threshold) {
+    if (tables.has(threshold)) return tables.get(threshold);
+    const sums = new Uint32Array(stride * (h+1));
+    for (let y = 0; y < h; y++) {
+      let ink = 0;
+      for (let x = 0; x < w; x++) {
+        const p = (y*w+x)*4;
+        ink += Math.min(data[p], data[p+1], data[p+2]) >= threshold;
+        const i = (y+1)*stride+x+1;
+        sums[i] = sums[i-stride] + ink;
+      }
+    }
+    tables.set(threshold, sums);
+    return sums;
   }
-  if (!allowShifted) return null;
+  return (dx, dy, threshold, maxError, gap) => {
+    const sums = tableFor(threshold);
+    const origin = (dy+padY)*stride+dx+padX;
+    const count = (a,b,c,d) => sums[origin+d*stride+c] - sums[origin+b*stride+c]
+      - sums[origin+d*stride+a] + sums[origin+b*stride+a];
+    const density = count(0,0,width,height) / (width*height);
+    if (density < 0.04 || density > 0.65) return null;
+    const values = [];
+    for (let row = 0; row < 8; row++) {
+      const y = Math.floor(row*height/8), bottom = Math.floor((row+1)*height/8);
+      for (let col = 0; col < 28; col++) {
+        const x = Math.floor(col*width/28), right = Math.floor((col+1)*width/28);
+        values.push(Math.round(15 * count(x,y,right,bottom) / ((bottom-y)*(right-x))));
+      }
+    }
+    return closestWithError(values, mapSamples, maxError, gap);
+  };
+}
 
-  const coarseSpots = [];
-  for (const thresh of [140, 120, 160]) {
-    for (const dy of [-20, -10, 0, 10, 20]) {
-      for (const dx of [-48, -32, -16, 0, 16, 32, 48, 64]) {
-        const box = [titleRegion[0] + dx, titleRegion[1] + dy, titleRegion[2], titleRegion[3]];
-        const density = foregroundRatio(context.ctx, box, thresh);
-        if (density < 0.04 || density > 0.65) continue;
-        const values = signature(context.ctx, box, 28, 8, thresh);
-        if (!values) continue;
-        // Do not enforce minimumGap during coarse grid step; refine top spots first.
-        const rawMatch = closestWithError(values, mapSamples, 2.35, 0);
-        if (rawMatch) {
-          coarseSpots.push({error: rawMatch.error, dx, dy, thresh});
-        }
+function readMapNameCandidate(context) {
+  if (!context.allowTitle) return null;
+  const matchAt = titleMatcher(context.ctx);
+  const exact = matchAt(0, 0, 140, 1.65, 1);
+  if (exact) return {mapName: exact.label, error: exact.error, exact: true};
+  const coarse = [];
+  for (const threshold of [140, 120, 160]) {
+    for (let dy = -20; dy <= 20; dy += 10) {
+      for (let dx = -48; dx <= 64; dx += 16) {
+        const hit = matchAt(dx, dy, threshold, 2.35, 0);
+        if (hit) coarse.push({error:hit.error, dx, dy, threshold});
       }
     }
   }
-  if (!coarseSpots.length) return null;
-  coarseSpots.sort((a, b) => a.error - b.error);
-
+  coarse.sort((a,b) => a.error - b.error);
   let best = null;
-  for (const spot of coarseSpots.slice(0, 3)) {
-    for (let dy = spot.dy - 6; dy <= spot.dy + 6; dy += 3) {
-      for (let dx = spot.dx - 6; dx <= spot.dx + 6; dx += 3) {
-        const box = [titleRegion[0] + dx, titleRegion[1] + dy, titleRegion[2], titleRegion[3]];
-        const values = signature(context.ctx, box, 28, 8, spot.thresh);
-        if (!values) continue;
-        const match = closestWithError(values, mapSamples, 1.80, 0.70);
-        if (match && (!best || match.error < best.error)) {
-          best = {mapName: match.label, error: match.error, dx, dy, exact: false};
-        }
+  for (const spot of coarse.slice(0,3)) {
+    for (let dy = spot.dy-6; dy <= spot.dy+6; dy += 3) {
+      for (let dx = spot.dx-6; dx <= spot.dx+6; dx += 3) {
+        const hit = matchAt(dx, dy, spot.threshold, 1.80, 0.70);
+        if (hit && (!best || hit.error < best.error)) best = {mapName: hit.label, error: hit.error};
       }
     }
   }
@@ -441,8 +457,8 @@ function readMapNameCandidate(context, allowShifted = true) {
 }
 
 function detectContentBounds(image) {
-  const natW = image.naturalWidth;
-  const natH = image.naturalHeight;
+  const natW = (image.naturalWidth || image.width);
+  const natH = (image.naturalHeight || image.height);
   const probeW = Math.min(400, natW);
   const probeH = Math.max(1, Math.round(natH * probeW / natW));
   const canvas = document.createElement('canvas');
@@ -530,13 +546,30 @@ function drawCropToFrame(image, sx, sy, sw, sh) {
   canvas.width = frameWidth;
   canvas.height = frameHeight;
   const ctx = canvas.getContext('2d', {willReadFrequently: true});
-  const clampedX = Math.max(0, Math.min(image.naturalWidth - 1, sx));
-  const clampedY = Math.max(0, Math.min(image.naturalHeight - 1, sy));
-  const clampedW = Math.max(1, Math.min(image.naturalWidth - clampedX, sw));
-  const clampedH = Math.max(1, Math.min(image.naturalHeight - clampedY, sh));
+  const clampedX = Math.max(0, Math.min((image.naturalWidth || image.width) - 1, sx));
+  const clampedY = Math.max(0, Math.min((image.naturalHeight || image.height) - 1, sy));
+  const clampedW = Math.max(1, Math.min((image.naturalWidth || image.width) - clampedX, sw));
+  const clampedH = Math.max(1, Math.min((image.naturalHeight || image.height) - clampedY, sh));
   ctx.drawImage(image, clampedX, clampedY, clampedW, clampedH, 0, 0, frameWidth, frameHeight);
   return ctx;
 }
+
+// The score and squad share an anchor. Restore their canonical 1600 x 900
+// coordinates after cropping, mild stretch or a phone safe-area displacement.
+function alignScoreFraming(framing, hit) {
+  if (hit.exact) return framing;
+  const sx = Math.abs(hit.scaleX - 1) < 0.008 ? 1 : hit.scaleX;
+  const sy = Math.abs(sx - hit.scaleY) < 0.026 ? sx : hit.scaleY;
+  if (sx === 1 && sy === 1 && !hit.shiftX && !hit.shiftY) return framing;
+  const canvas = document.createElement('canvas');
+  canvas.width = frameWidth;
+  canvas.height = frameHeight;
+  const ctx = canvas.getContext('2d', {willReadFrequently: true});
+  ctx.drawImage(framing.ctx.canvas, 504 - (504 + hit.shiftX) / sx, 416 - (416 + hit.shiftY) / sy,
+    frameWidth / sx, frameHeight / sy);
+  return {tag: 'score-aligned', allowTitle: framing.allowTitle, ctx};
+}
+
 
 function buildCandidateFramings(image, rect) {
   const ratio = rect.w / rect.h;
@@ -600,8 +633,11 @@ async function openImage(file) {
 }
 
 export async function recognizeManeScreenshot(file) {
-  const image = await openImage(file);
-  if (image.naturalWidth < 400 || image.naturalHeight < 240) return null;
+  return recognizeManeImage(await openImage(file));
+}
+
+export function recognizeManeImage(image) {
+  if ((image.naturalWidth || image.width) < 400 || (image.naturalHeight || image.height) < 240) return null;
 
   const rect = detectContentBounds(image);
   const ratio = rect.w / rect.h;
@@ -609,12 +645,30 @@ export async function recognizeManeScreenshot(file) {
 
   const framings = buildCandidateFramings(image, rect);
 
+  const scoreOrder = framings.filter((f) => !f.tag.startsWith('wide-right'));
+  let bestScore = null;
+  let scoreFraming = null;
+  for (const framing of scoreOrder) {
+    const hit = readScoreCandidate(framing.ctx);
+    if (!hit) continue;
+    bestScore = hit;
+    scoreFraming = alignScoreFraming(framing, hit);
+    break;
+  }
+  if (!bestScore) {
+    for (const framing of framings.filter((f) => !f.tag.startsWith('wide-left'))) {
+      const summary = readScoreAdaptive(framing.ctx, true);
+      if (summary) return {layout: 'score-only', score: summary.score, slots: [], mapName: ''};
+    }
+  }
+
   // Order framings for map title (prefers full, center, right-aligned for wide screens).
   const mapOrder = framings.filter((f) => !f.tag.startsWith('wide-left'));
+  if (scoreFraming && !mapOrder.includes(scoreFraming)) mapOrder.unshift(scoreFraming);
   let bestMap = null;
   let mapFraming = null;
   for (const framing of mapOrder) {
-    const hit = readMapNameCandidate(framing, true);
+    const hit = readMapNameCandidate(framing);
     if (!hit) continue;
     if (!bestMap || hit.error < bestMap.error) {
       bestMap = hit;
@@ -623,45 +677,10 @@ export async function recognizeManeScreenshot(file) {
     if (hit.exact && hit.error <= 1.15) break;
   }
 
-  // Order framings for score & squad (prefers full, center, left-aligned for wide screens).
-  const scoreOrder = framings.filter((f) => !f.tag.startsWith('wide-right'));
-  let bestScore = null;
-  let scoreFraming = null;
-  const shiftMag = (hit) => Math.abs(hit.shiftX) + Math.abs(hit.shiftY);
-  for (const framing of scoreOrder) {
-    const hit = readScoreCandidate(framing.ctx);
-    if (!hit) continue;
-    const isBetter = !bestScore ||
-      (hit.exact && !bestScore.exact) ||
-      (!bestScore.exact && (shiftMag(hit) < shiftMag(bestScore) - 6 ||
-        (Math.abs(shiftMag(hit) - shiftMag(bestScore)) <= 6 && hit.meanErr < bestScore.meanErr)));
-    if (isBetter) {
-      bestScore = hit;
-      scoreFraming = framing;
-    }
-    if (hit.exact) break;
-  }
-
   // Pick left/center framing for squad cards (never a right-anchored wide crop).
   const safeMapFraming = mapFraming && !mapFraming.tag.startsWith('wide-right') ? mapFraming : null;
   const cardFraming = scoreFraming || safeMapFraming || framings[0];
-  const shiftX = bestScore ? Math.max(-140, Math.min(140, bestScore.shiftX)) : 0;
-  const shiftY = bestScore ? Math.max(-50, Math.min(50, bestScore.shiftY)) : 0;
-
-  let slots = cardCenters.map((x) => {
-    const character = readPortrait(cardFraming.ctx, x, shiftX, shiftY);
-    const psychube = character ? readPsychube(cardFraming.ctx, x, shiftX, shiftY) : '';
-    return {character, psychube};
-  });
-
-  if ((shiftX || shiftY) && !slots.some((s) => s.character)) {
-    const zeroSlots = cardCenters.map((x) => {
-      const character = readPortrait(cardFraming.ctx, x, 0, 0);
-      const psychube = character ? readPsychube(cardFraming.ctx, x, 0, 0) : '';
-      return {character, psychube};
-    });
-    if (zeroSlots.some((s) => s.character)) slots = zeroSlots;
-  }
+  let slots = identifyManeSquad(cardFraming.ctx);
 
   // If score wasn't located or squad yielded few cards, scan other left/center framings for best squad match.
   const currentChars = slots.filter((s) => s.character).length;
@@ -669,11 +688,7 @@ export async function recognizeManeScreenshot(file) {
     let bestCount = currentChars;
     for (const framing of scoreOrder) {
       if (framing === cardFraming) continue;
-      const altSlots = cardCenters.map((x) => {
-        const character = readPortrait(framing.ctx, x, 0, 0);
-        const psychube = character ? readPsychube(framing.ctx, x, 0, 0) : '';
-        return {character, psychube};
-      });
+      const altSlots = identifyManeSquad(framing.ctx);
       const count = altSlots.filter((s) => s.character).length;
       if (count > bestCount) {
         bestCount = count;
