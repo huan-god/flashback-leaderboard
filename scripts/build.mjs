@@ -186,16 +186,15 @@ async function main() {
   const dataDir = path.join(ROOT_DIR, 'data');
   fs.mkdirSync(dataDir, { recursive: true });
 
-  // 1. Emit compact language packs. Keep the standalone offline snapshot and its rotation.
+  // 1. Emit compact language packs and validate the Flashback fallback.
   for (const lang of ['zh', 'en']) {
     const outJson = path.join(dataDir, `lang-${lang}.json`);
     fs.writeFileSync(outJson, JSON.stringify(buildLangPack(lang)), 'utf8');
   }
   const snapshot = JSON.parse(fs.readFileSync(path.join(dataDir, 'offline-snapshot.json'), 'utf8'));
-  const rotation = new Set(snapshot.maneTotalMapIds);
-  if (rotation.size !== 3 || snapshot.maneTotalMapIds.length !== 3 ||
-      snapshot.maneMaps.filter((m) => m.active && rotation.has(m.id)).length !== 3) {
-    throw new Error('Offline snapshot must include three distinct active maneTotalMapIds.');
+  if (Object.keys(snapshot).some((key) => key.startsWith('mane')) ||
+      !['fbVersions', 'fbStages', 'fbRecords'].every((key) => Array.isArray(snapshot[key]) && snapshot[key].length)) {
+    throw new Error('Expected a Flashback-only offline snapshot with versions, stages and records.');
   }
 
   // 2. Minified core bundle + lazy OCR bundle

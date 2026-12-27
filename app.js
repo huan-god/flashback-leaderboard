@@ -1,14 +1,10 @@
 import { selectProofArea } from './proof-crop.js';
 import {
   cleanStageDisplayName,
-  formatBossCount,
-  formatCompactScore,
   formatDateTime,
   formatEntries,
-  formatMonthDay,
   formatMonthDayTime,
   formatRounds,
-  formatScore,
   getLang,
   initLang,
   isEn,
@@ -16,7 +12,6 @@ import {
   localizeDivision,
   localizeDivisionShort,
   localizeIssueMeta,
-  localizeSection,
   localizeStageName,
   localizeStatus,
   localizeVersionLabel,
@@ -35,12 +30,8 @@ import {
   characterMatchesQuery,
   characterMonogram,
   detectTeamArchetypes,
-  displayBossName,
-  displayBossSubtitle,
-  displayBossTags,
   displayCarryNames,
   displayCharacterName,
-  displayWildcard,
   extractLineupCharacterNames,
   formatFlexSlot,
   formatWildSlot,
@@ -50,17 +41,12 @@ import {
   parseLineupSlots,
   rarityOverlaySrc,
   resolveAfflatus,
-  resolveBossAsset,
-  resolveBossWikiUrl,
   resolveCharacter,
   resolveFlashbackStageArt,
-  resolveManeGrade,
   toRoman
 } from './arcanists.js';
 import {
-  getBossThresholdProgress,
-  resolveFlashbackStageMechanics,
-  resolveManeBossMechanics
+  resolveFlashbackStageMechanics
 } from './boss-mechanics.js';
 import {
   PSYCHUBES,
@@ -90,17 +76,6 @@ import {
   showRejectionForm
 } from './submission-progress.js';
 import { canonicalTeam, isFlashbackWildcard, isSmallerLineup, validateLineup } from './flashback-logic.mjs';
-import {
-  beijingDayRange,
-  beijingTime,
-  exportManeWorkbook,
-  filterOfflineDailyRows,
-  formatApprovedTime,
-  latestOfflineDailyDate,
-  rankManeCarryTotals,
-  shiftBeijingDay,
-  todayInBeijing
-} from './mane-reports.js';
 import { ensureLangPack } from './lang-pack.js';
 
 let cachedOfflineSnapshot = null;
@@ -165,8 +140,6 @@ const L = (en, zh, lang = getLang()) => (isEn(lang) ? en : zh);
 
 const FILTER_AFFLATUS = ['beast', 'plant', 'star', 'mineral', 'spirit', 'intellect'];
 const DIVISION_KEYS = ['zero', 'max'];
-const SECTION_KEYS = ['new', 'rerun'];
-const ADMIN_STATUS_KEYS = ['pending', 'approved', 'rejected', 'removed'];
 const FB_ADMIN_TAB_KEYS = ['pending', 'approved', 'rejected', 'removed', 'historical'];
 
 const FB_ARCHIVE_ACTIONS = {
@@ -268,16 +241,13 @@ async function prepareProofForUpload(file, lang = getLang(), imageReady = null) 
 }
 
 const OFFLINE_SUBMISSIONS_KEY = 'r1999-offline-submissions-v1';
-const DEFAULT_MODE = location.pathname.toLowerCase().includes('flashback') ? 'flashback' : 'mane';
 
 function isOfflineSandboxMode() {
   return window.LEADERBOARD_CONFIG?.offlineFirst !== false;
 }
 
 const state = {
-  mode: DEFAULT_MODE,     // 'mane' | 'flashback'
-  manePage: 'scores',
-  maneDaily: { date: '', division: '', map: '' },
+  mode: 'flashback',
   fbPage: 'leaderboard',  // 'leaderboard' | 'carries' | 'players' | 'rules'
 
   dataSource: 'offline',  // 'offline' | 'live'
@@ -291,24 +261,6 @@ const state = {
   user: null,
   profile: null,
   isAdmin: false,
-
-  // Mane's Bulletin state
-  maneSection: 'new',
-  maneTotalSection: 'new',
-  maneTotalMapIds: [],
-  maneTotalsFailed: false,
-  maneDivision: 'zero',
-  maneMapId: '',
-  maneRoleMode: 'carry',  // 'carry' | 'member'
-  maneCarry: '',          // canonicalCharacterKey
-  maneAfflatus: '',
-  maneQuery: '',
-  manePlayerScope: 'all', // 'all' | 'new' | 'rerun'
-  manePlayerDiv: 'all',   // 'all' | 'zero' | 'max'
-  maneMaps: [],
-  maneScores: [],
-  maneTotals: [],
-  maneDailyScores: [],
 
   // Focused Flashback state
   fbVersionId: '',
@@ -331,11 +283,9 @@ const state = {
 
   // Highlight, Mechanics drawers, Mobile filter drawer & V2 Interactive State
   highlightRecordId: '',
-  maneMechOpen: false,
   fbMechOpen: false,
   mobileFilterOpen: false,
   intelCollapsed: typeof window !== 'undefined' && window.innerWidth <= 680,
-  maneSelectedAppraisal: -1,
   psyAmpLevel: 5,
   activePsyDossierId: '',
   posterTheme: 'parchment',
@@ -384,13 +334,6 @@ function divisionLabelsMap(lang = getLang()) {
   return {
     zero: localizeDivision('zero', lang),
     max: localizeDivision('max', lang)
-  };
-}
-
-function sectionLabelsMap(lang = getLang()) {
-  return {
-    new: localizeSection('new', lang),
-    rerun: localizeSection('rerun', lang)
   };
 }
 
@@ -540,14 +483,9 @@ function saveOfflineSubmissions(store) {
   } catch {}
 }
 
-function clearOfflineSubmissions(board = 'all') {
+function clearOfflineSubmissions() {
   const store = loadOfflineSubmissions();
-  if (board === 'mane') store.mane = [];
-  else if (board === 'flashback') store.flashback = [];
-  else {
-    store.mane = [];
-    store.flashback = [];
-  }
+  store.flashback = [];
   saveOfflineSubmissions(store);
 }
 
@@ -555,98 +493,10 @@ function cloneSnapshotList(list) {
   return Array.isArray(list) ? list.map((item) => ({ ...item })) : [];
 }
 
-function mergeManeTotalsWithLocal(baseTotals, localManeRows, mapById) {
-  // Deep copy base totals map_scores so mutations never pollute OFFLINE_SNAPSHOT
-  const cloned = (baseTotals || []).map((row) => ({
-    ...row,
-    map_scores: Array.isArray(row.map_scores) ? row.map_scores.map((m) => ({ ...m })) : []
-  }));
-  if (!localManeRows.length) return cloned;
-
-  for (const rec of localManeRows) {
-    const map = mapById.get(rec.map_id);
-    if (!map) continue;
-    const section = map.section || 'new';
-    const edition = section === 'new' ? (map.edition || '') : '';
-    const division = rec.division;
-    const recScore = BigInt(rec.score || 0);
-
-    for (const rawCarry of splitCarries(rec.carry)) {
-      const carryKey = canonicalCharacterKey(rawCarry);
-      const carryCanon = canonicalDisplayName(rawCarry);
-      let bucket = cloned.find((r) =>
-        r.section === section &&
-        r.edition === edition &&
-        r.division === division &&
-        canonicalCharacterKey(r.carry_name) === carryKey
-      );
-      if (!bucket) {
-        bucket = {
-          section,
-          edition,
-          division,
-          carry_key: carryCanon,
-          carry_name: carryCanon,
-          total_score: '0',
-          map_count: 0,
-          map_scores: []
-        };
-        cloned.push(bucket);
-      }
-      const existingIdx = bucket.map_scores.findIndex((m) => m.map_id === map.id);
-      const mapEntry = {
-        name: map.name,
-        team: [...(rec.team || [])],
-        score: String(recScore),
-        map_id: map.id,
-        player: rec.display_name
-      };
-      if (existingIdx >= 0) {
-        if (recScore > BigInt(bucket.map_scores[existingIdx].score || 0)) {
-          bucket.map_scores[existingIdx] = mapEntry;
-        }
-      } else {
-        bucket.map_scores.push(mapEntry);
-      }
-      bucket.map_count = bucket.map_scores.length;
-      bucket.total_score = String(
-        bucket.map_scores.reduce((sum, m) => sum + BigInt(m.score || 0), 0n)
-      );
-    }
-  }
-  return cloned;
-}
-
 function hydrateFromOfflineSnapshot() {
   const snap = cachedOfflineSnapshot || {};
   const localStore = loadOfflineSubmissions();
-  const localMane = localStore.mane.map((r) => ({ ...r, isLocal: true }));
   const localFb = localStore.flashback.map((r) => ({ ...r, isLocal: true }));
-
-  const maneMaps = cloneSnapshotList(snap.maneMaps).sort((a, b) =>
-    String(b.edition).localeCompare(String(a.edition), 'en', { numeric: true }) ||
-    (a.position - b.position) ||
-    String(a.name).localeCompare(String(b.name), 'zh-CN')
-  );
-  const mapById = new Map(maneMaps.map((m) => [m.id, m]));
-
-  // Merge Mane scores (deduplicate by map_id + division + canonicalTeam)
-  const maneByLineup = new Map();
-  const allManeCandidates = [...cloneSnapshotList(snap.maneScores), ...localMane];
-  for (const row of allManeCandidates) {
-    const teamKey = canonicalTeam((row.team || []).map(canonicalCharacterKey));
-    const key = `${row.map_id}::${row.division}::${teamKey}`;
-    const prev = maneByLineup.get(key);
-    if (!prev || compareManeScore(row, prev) < 0) {
-      maneByLineup.set(key, row);
-    }
-  }
-  const maneScores = [...maneByLineup.values()];
-  const maneDailyScores = [
-    ...localMane.map((r) => ({ ...r, approved_at: r.approved_at || r.created_at })),
-    ...cloneSnapshotList(snap.maneDailyScores)
-  ];
-  const maneTotals = mergeManeTotalsWithLocal(snap.maneTotals, localMane, mapById);
 
   // Merge Flashback versions, stages, records
   const fbVersions = cloneSnapshotList(snap.fbVersions).sort((a, b) =>
@@ -696,11 +546,6 @@ function hydrateFromOfflineSnapshot() {
     }
   }
 
-  state.maneMaps = maneMaps;
-  state.maneScores = maneScores;
-  state.maneTotals = maneTotals;
-  state.maneTotalMapIds = snap.maneTotalMapIds || [];
-  state.maneDailyScores = maneDailyScores;
   state.fbVersions = fbVersions;
   state.fbStages = fbStages;
   state.fbRecords = fbRecords;
@@ -717,15 +562,6 @@ function hydrateFromOfflineSnapshot() {
 }
 
 function syncActiveSelectionsAfterLoad() {
-  if (state.maneMapId) {
-    const matchedMap = state.maneMaps.find((m) => m.id === state.maneMapId);
-    if (matchedMap && matchedMap.section !== state.maneSection) {
-      state.maneSection = matchedMap.section;
-    }
-  }
-  const maps = activeManeMaps();
-  if (!maps.some((m) => m.id === state.maneMapId)) state.maneMapId = maps[0]?.id || '';
-
   if (state.fbStageId) {
     const matchedStage = state.fbStages.find((s) => s.id === state.fbStageId);
     if (matchedStage && matchedStage.version_id !== state.fbVersionId) {
@@ -864,13 +700,12 @@ function refreshBuildSlotsGrid() {
   }
   const summary = $('#teamBuilderSummary');
   if (summary) summary.textContent = renderTeamBuilderSummaryText(lang);
-  const submitForm = $('#maneSubmitForm, #fbSubmitForm');
+  const submitForm = $('#fbSubmitForm');
   if (submitForm) saveSubmitDraftFromForm(submitForm);
 }
 
 /* ==================== Submission Draft Storage ==================== */
 const SUBMIT_DRAFT_KEYS = {
-  mane: 'r1999-mane-submit-draft-v1',
   flashback: 'r1999-fb-submit-draft-v1'
 };
 const SUBMIT_DRAFT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -881,9 +716,6 @@ function draftHasContent(board, d) {
     (Array.isArray(d.psychubes) && d.psychubes.some(Boolean)) ||
     (Array.isArray(d.resonanceCodes) && d.resonanceCodes.some(Boolean));
   if (hasSlots) return true;
-  if (board === 'mane') {
-    return Boolean(String(d.display_name || '').trim() || String(d.score || '').trim() || String(d.related_url || '').trim() || String(d.contact || '').trim());
-  }
   return Boolean(String(d.rounds ?? '').trim() !== '' || d.resonanceTen || String(d.relatedUrl || '').trim() || String(d.contact || '').trim());
 }
 
@@ -925,38 +757,24 @@ function restoreModalBuildFromDraft(draft) {
 
 function saveSubmitDraftFromForm(form) {
   if (!form || !form.isConnected) return;
-  const board = form.id === 'maneSubmitForm' ? 'mane' : (form.id === 'fbSubmitForm' ? 'flashback' : '');
+  const board = form.id === 'fbSubmitForm' ? 'flashback' : '';
   if (!board) return;
   const fd = new FormData(form);
-  const payload = board === 'mane'
-    ? {
-        map_id: String(fd.get('map_id') ?? ''),
-        division: String(fd.get('division') ?? ''),
-        display_name: String(fd.get('display_name') ?? ''),
-        score: String(fd.get('score') ?? ''),
-        related_url: String(fd.get('related_url') ?? ''),
-        contact: String(fd.get('contact') ?? ''),
-        chars: [...modalBuildState.chars],
-        carries: [...modalBuildState.carries],
-        psychubes: [...modalBuildState.psychubes],
-        resonanceCodes: [...modalBuildState.resonanceCodes],
-        updatedAt: Date.now()
-      }
-    : {
-        nickname: String(fd.get('nickname') ?? ''),
-        version: String(fd.get('version') ?? ''),
-        stage: String(fd.get('stage') ?? ''),
-        group: String(fd.get('group') ?? ''),
-        rounds: String(fd.get('rounds') ?? ''),
-        resonanceTen: fd.has('resonanceTen'),
-        relatedUrl: String(fd.get('relatedUrl') ?? ''),
-        contact: String(fd.get('contact') ?? ''),
-        chars: [...modalBuildState.chars],
-        carries: [...modalBuildState.carries],
-        psychubes: [...modalBuildState.psychubes],
-        resonanceCodes: [...modalBuildState.resonanceCodes],
-        updatedAt: Date.now()
-      };
+  const payload = {
+    nickname: String(fd.get('nickname') ?? ''),
+    version: String(fd.get('version') ?? ''),
+    stage: String(fd.get('stage') ?? ''),
+    group: String(fd.get('group') ?? ''),
+    rounds: String(fd.get('rounds') ?? ''),
+    resonanceTen: fd.has('resonanceTen'),
+    relatedUrl: String(fd.get('relatedUrl') ?? ''),
+    contact: String(fd.get('contact') ?? ''),
+    chars: [...modalBuildState.chars],
+    carries: [...modalBuildState.carries],
+    psychubes: [...modalBuildState.psychubes],
+    resonanceCodes: [...modalBuildState.resonanceCodes],
+    updatedAt: Date.now()
+  };
   const hasContent = draftHasContent(board, payload);
   try {
     if (hasContent) localStorage.setItem(SUBMIT_DRAFT_KEYS[board], JSON.stringify(payload));
@@ -1373,31 +1191,15 @@ let activeUploadPreviewUrl = '';
 
 function renderGlobalServerNoticeHtml(kind, lang = getLang()) {
   if (!isEn(lang)) return '';
-  if (kind === 'fb-board') {
-    return `
-      <div class="global-server-notice is-warning" role="note">
-        <div class="global-server-notice-body">
-          <span class="global-server-notice-tag">${esc(t('globalFbNoticeTag', {}, lang))}</span>
-          <p>${esc(t('globalFbBoardNotice', {}, lang))}</p>
-        </div>
-        <button type="button" class="outline-btn global-server-notice-cta" data-action="switch-to-mane">${esc(t('globalFbBoardCta', {}, lang))}</button>
-      </div>`;
-  }
-  if (kind === 'fb-submit') {
-    return `
-      <div class="global-server-notice is-warning in-modal" role="note">
-        <div class="global-server-notice-body">
-          <span class="global-server-notice-tag">${esc(t('globalFbNoticeTag', {}, lang))}</span>
-          <p>${esc(t('globalFbSubmitNotice', {}, lang))}</p>
-        </div>
-        <button type="button" class="outline-btn global-server-notice-cta" data-action="switch-to-mane-submit">${esc(t('globalFbSubmitCta', {}, lang))}</button>
-      </div>`;
-  }
+  const submit = kind === 'fb-submit';
+  const message = submit
+    ? 'Only CN server clears can be verified. Please submit a screenshot from the CN server.'
+    : 'This leaderboard follows the CN server. Stages and enemy stats vary by patch, so only CN server clears can be verified.';
   return `
-    <div class="global-server-notice is-welcome${kind === 'mane-welcome' ? ' in-modal' : ''}" role="note">
+    <div class="global-server-notice is-warning${submit ? ' in-modal' : ''}" role="note">
       <div class="global-server-notice-body">
-        <span class="global-server-notice-tag">${esc(t('globalManeNoticeTag', {}, lang))}</span>
-        <p>${esc(t('globalManeSubmitNotice', {}, lang))}</p>
+        <span class="global-server-notice-tag">${esc(t('globalFbNoticeTag', {}, lang))}</span>
+        <p>${esc(message)}</p>
       </div>
     </div>`;
 }
@@ -1531,13 +1333,6 @@ async function loadPages(table, orderKeys, select = '*', applyFilters = null) {
 }
 
 /* ==================== Sorting & Data Helpers ==================== */
-function compareManeScore(a, b) {
-  const sa = BigInt(a.score || 0);
-  const sbVal = BigInt(b.score || 0);
-  if (sa !== sbVal) return sbVal > sa ? 1 : -1;
-  return Date.parse(a.created_at) - Date.parse(b.created_at) || String(a.id).localeCompare(String(b.id));
-}
-
 function compareFlashbackRecord(a, b) {
   return (
     (Number(a.rounds) - Number(b.rounds)) ||
@@ -1551,9 +1346,6 @@ const LIVE_SWR_CACHE_KEY = 'r1999-live-swr-v2';
 const LIVE_SWR_TTL_MS = 24 * 60 * 60 * 1000;
 
 const loadedSlices = {
-  maneCore: false,
-  maneTotals: false,
-  maneDaily: false,
   fbCore: false,
   fbCarries: false,
   fbPlayers: false
@@ -1775,8 +1567,6 @@ function hydrateFromLiveCache() {
     if (!raw) return false;
     const cached = JSON.parse(raw);
     if (!cached || !Number.isFinite(cached.ts) || (Date.now() - cached.ts) > LIVE_SWR_TTL_MS) return false;
-    if (Array.isArray(cached.maneMaps) && cached.maneMaps.length) state.maneMaps = cached.maneMaps;
-    if (Array.isArray(cached.maneScores) && cached.maneScores.length) state.maneScores = cached.maneScores;
     if (Array.isArray(cached.fbVersions) && cached.fbVersions.length) state.fbVersions = cached.fbVersions;
     if (Array.isArray(cached.fbStages) && cached.fbStages.length) state.fbStages = cached.fbStages;
     if (Array.isArray(cached.fbRecords) && cached.fbRecords.length) {
@@ -1786,7 +1576,7 @@ function hydrateFromLiveCache() {
     }
     if (Array.isArray(cached.fbArchives)) state.fbArchives = cached.fbArchives;
     syncActiveSelectionsAfterLoad();
-    return state.mode === 'flashback' ? state.fbRecords.length > 0 : state.maneScores.length > 0;
+    return state.fbRecords.length > 0;
   } catch {
     return false;
   }
@@ -1796,8 +1586,6 @@ function saveLiveCache() {
   try {
     const payload = {
       ts: Date.now(),
-      maneMaps: state.maneMaps,
-      maneScores: state.maneScores,
       fbVersions: state.fbVersions,
       fbStages: state.fbStages,
       fbRecords: state.fbRecords,
@@ -1807,35 +1595,6 @@ function saveLiveCache() {
   } catch {
     // Ignore storage quota errors
   }
-}
-
-function activeManeMaps(section = state.maneSection) {
-  return state.maneMaps.filter((m) => m.section === section);
-}
-
-const totalMapSlots = ['map_1', 'map_2', 'map_3'];
-
-async function loadManeTotalMapIds() {
-  const [row] = await retryTransient(() => restFetchJson('mane_total_maps?select=map_1,map_2,map_3'));
-  const ids = totalMapSlots.map((slot) => row?.[slot]);
-  if (ids.some((id) => !id) || new Set(ids).size !== 3) {
-    throw new Error(L('Could not load the current three bosses.', '本期总分榜选图加载失败，请刷新重试。'));
-  }
-  return ids;
-}
-
-function currentTotalMaps() {
-  const maps = state.maneTotalMapIds.map((id) => state.maneMaps.find((m) => m.id === id));
-  return maps.length === 3 && maps.every(Boolean) ? maps : [];
-}
-
-function maneSectionTitle(lang) {
-  if (state.manePage !== 'totals') return localizeSection(state.maneSection, lang);
-  return state.maneTotalSection === 'new' ? t('currentThree', {}, lang) : localizeSection('rerun', lang);
-}
-
-function isMapOpen(map) {
-  return Boolean(map) && (!map.opens_at || Date.parse(map.opens_at) <= Date.now());
 }
 
 function isVersionOpen(ver) {
@@ -1862,37 +1621,15 @@ function readHash() {
   const rec = params.get('rec');
 
   if (m === 'mane') {
-    state.mode = 'mane';
-    if (['scores', 'totals', 'daily', 'players', 'rules'].includes(p)) state.manePage = p;
-    if (state.manePage === 'daily') {
-      const d = params.get('date');
-      state.maneDaily.date = (d && /^\d{4}-\d{2}-\d{2}$/.test(d)) ? d : '';
-      const div = params.get('div');
-      state.maneDaily.division = (div === 'zero' || div === 'max') ? div : '';
-      state.maneDaily.map = params.get('map') || '';
-    } else if (state.manePage === 'players') {
-      const scope = params.get('scope');
-      if (['all', 'new', 'rerun'].includes(scope)) state.manePlayerScope = scope;
-      const div = params.get('div');
-      if (['all', 'zero', 'max'].includes(div)) state.manePlayerDiv = div;
-    } else {
-      const sec = params.get('sec');
-      if (state.manePage === 'totals') state.maneTotalSection = sec === 'rerun' ? 'rerun' : 'new';
-      else if (sec === 'new' || sec === 'rerun') state.maneSection = sec;
-      const div = params.get('div');
-      if (div === 'zero' || div === 'max') state.maneDivision = div;
-      const mapId = params.get('map');
-      if (mapId) state.maneMapId = mapId;
-    }
-    state.maneMechOpen = params.get('mech') === '1';
-    if (rec) {
-      state.highlightRecordId = `mane-${rec}`;
-      pendingScrollRecordId = `mane-${rec}`;
-    } else {
-      state.highlightRecordId = '';
-    }
-  } else if (m === 'flashback') {
-    state.mode = 'flashback';
+    // An old bookmark must never carry a retired record ID into Flashback.
+    state.fbPage = 'leaderboard';
+    state.highlightRecordId = '';
+    pendingScrollRecordId = '';
+    state.fbMechOpen = false;
+    history.replaceState(null, '', location.search + '#flashback/leaderboard');
+    return;
+  }
+  if (m === 'flashback') {
     if (['leaderboard', 'carries', 'players', 'rules'].includes(p)) state.fbPage = p;
     const ver = params.get('ver');
     if (ver) state.fbVersionId = ver;
@@ -1916,47 +1653,25 @@ function readHash() {
 }
 
 function writeHash() {
-  if (state.loading && !state.maneMaps.length && !state.fbVersions.length) return;
-  const page = state.mode === 'mane' ? state.manePage : state.fbPage;
+  if (state.loading && !state.fbVersions.length) return;
+  const page = state.fbPage;
   const params = new URLSearchParams();
 
-  if (state.mode === 'mane') {
-    if (page === 'scores') {
-      params.set('sec', state.maneSection);
-      if (state.maneMapId) params.set('map', state.maneMapId);
-      params.set('div', state.maneDivision);
-      if (state.maneMechOpen) params.set('mech', '1');
-      if (state.highlightRecordId.startsWith('mane-')) {
-        params.set('rec', state.highlightRecordId.slice(5));
-      }
-    } else if (page === 'totals') {
-      params.set('sec', state.maneTotalSection);
-      params.set('div', state.maneDivision);
-    } else if (page === 'daily') {
-      if (state.maneDaily.date) params.set('date', state.maneDaily.date);
-      if (state.maneDaily.division) params.set('div', state.maneDaily.division);
-      if (state.maneDaily.map) params.set('map', state.maneDaily.map);
-    } else if (page === 'players') {
-      if (state.manePlayerScope !== 'all') params.set('scope', state.manePlayerScope);
-      if (state.manePlayerDiv !== 'all') params.set('div', state.manePlayerDiv);
+  if (page === 'leaderboard') {
+    if (state.fbVersionId) params.set('ver', state.fbVersionId);
+    if (state.fbStageId) params.set('stage', state.fbStageId);
+    params.set('grp', state.fbGroup);
+    if (state.fbGroup === 'zero' && state.fbResonanceOnly) params.set('res10', '1');
+    if (state.fbMechOpen) params.set('mech', '1');
+    if (state.highlightRecordId.startsWith('fb-')) {
+      params.set('rec', state.highlightRecordId.slice(3));
     }
-  } else {
-    if (page === 'leaderboard') {
-      if (state.fbVersionId) params.set('ver', state.fbVersionId);
-      if (state.fbStageId) params.set('stage', state.fbStageId);
-      params.set('grp', state.fbGroup);
-      if (state.fbGroup === 'zero' && state.fbResonanceOnly) params.set('res10', '1');
-      if (state.fbMechOpen) params.set('mech', '1');
-      if (state.highlightRecordId.startsWith('fb-')) {
-        params.set('rec', state.highlightRecordId.slice(3));
-      }
-    } else if (page === 'carries') {
-      if (state.fbCarryScope !== 'period') params.set('scope', state.fbCarryScope);
-      if (state.fbCarryScope === 'period' && state.fbVersionId) params.set('ver', state.fbVersionId);
-      if (state.fbCarryMetric !== 'appearance_count') params.set('metric', state.fbCarryMetric);
-    } else if (page === 'players') {
-      if (state.fbVersionId) params.set('ver', state.fbVersionId);
-    }
+  } else if (page === 'carries') {
+    if (state.fbCarryScope !== 'period') params.set('scope', state.fbCarryScope);
+    if (state.fbCarryScope === 'period' && state.fbVersionId) params.set('ver', state.fbVersionId);
+    if (state.fbCarryMetric !== 'appearance_count') params.set('metric', state.fbCarryMetric);
+  } else if (page === 'players') {
+    if (state.fbVersionId) params.set('ver', state.fbVersionId);
   }
 
   const qs = params.toString();
@@ -1982,21 +1697,6 @@ function buildRecordDeepLink(item) {
   const lang = getLang();
   const originPart = location.origin && location.origin !== 'null' ? location.origin : '';
   const base = `${originPart}${location.pathname}?lang=${encodeURIComponent(lang)}`;
-  if (item.mode === 'mane') {
-    if (!item.rank && item.dailyDate) {
-      const p = new URLSearchParams({ date: item.dailyDate });
-      if (item.division) p.set('div', item.division);
-      if (item.mapId) p.set('map', item.mapId);
-      return `${base}#mane/daily?${p.toString()}`;
-    }
-    const p = new URLSearchParams({
-      sec: item.section || state.maneSection,
-      map: item.mapId || state.maneMapId,
-      div: item.division || state.maneDivision,
-      rec: String(item.recordId || '')
-    });
-    return `${base}#mane/scores?${p.toString()}`;
-  }
   const p = new URLSearchParams({
     ver: item.versionId || state.fbVersionId,
     stage: item.stageId || state.fbStageId,
@@ -2053,49 +1753,7 @@ async function ensureDataSlice(sliceName, { force = false, silentRender = false 
   if (inflightSlices.has(sliceName)) return inflightSlices.get(sliceName);
 
   const run = (async () => {
-    if (sliceName === 'maneCore') {
-      const [maneMaps, maneScores] = await Promise.all([
-        retryTransient(() => restFetchJson('mane_maps?select=id%2Cname%2Csection%2Cedition%2Cposition%2Copens_at%2Cactive&active=eq.true')),
-        restLoadPages('mane_leaderboard', ['id'])
-      ]);
-      state.maneMaps = (maneMaps || []).sort((a, b) =>
-        String(b.edition).localeCompare(String(a.edition), 'en', { numeric: true }) ||
-        (a.position - b.position) ||
-        String(a.name).localeCompare(String(b.name), 'zh-CN')
-      );
-      state.maneScores = maneScores || [];
-      loadedSlices.maneCore = true;
-      syncActiveSelectionsAfterLoad();
-      saveLiveCache();
-      state.dataSource = 'live';
-      state.connected = true;
-      state.errorNotice = '';
-      state.loading = false;
-    } else if (sliceName === 'maneTotals') {
-      state.maneTotalsFailed = false;
-      const [totals, mapIds] = await Promise.all([
-        restLoadPages('mane_carry_total_leaderboard', ['section', 'edition', 'division', 'carry_key']),
-        loadManeTotalMapIds()
-      ]).catch((err) => {
-        state.maneTotalsFailed = true;
-        state.maneTotalMapIds = [];
-        throw err;
-      });
-      // Another admin may have just added a new map while this page was open.
-      if (!inflightSlices.has('maneCore') && mapIds.some((id) => !state.maneMaps.some((m) => m.id === id))) {
-        await ensureDataSlice('maneCore', { force: true, silentRender: true });
-      }
-      state.maneTotals = totals;
-      state.maneTotalMapIds = mapIds;
-      loadedSlices.maneTotals = true;
-    } else if (sliceName === 'maneDaily') {
-      state.maneDailyScores = await restLoadPages(
-        'mane_daily_scores',
-        ['id'],
-        'id,map_id,division,display_name,carry,team,score,approved_at,related_url'
-      );
-      loadedSlices.maneDaily = true;
-    } else if (sliceName === 'fbCore') {
+    if (sliceName === 'fbCore') {
       const [fbVersionsRaw, fbStages, fbArchives, fbSubmissionsRaw, fbProfiles] = await Promise.all([
         retryTransient(() => restFetchJson('versions?select=id%2Ccode%2Clabel%2Ccreated_at%2Carchived_at%2Copens_at')),
         retryTransient(() => restFetchJson('stages?select=id%2Cversion_id%2Cstage_no%2Cname%2Cchallenge_id')),
@@ -2138,11 +1796,7 @@ async function ensureDataSlice(sliceName, { force = false, silentRender = false 
 }
 
 function getRequiredSlicesForCurrentView() {
-  if (state.mode === 'flashback') return ['fbCore'];
-  const out = ['maneCore'];
-  if (state.manePage === 'totals') out.push('maneTotals');
-  else if (state.manePage === 'daily') out.push('maneDaily');
-  return out;
+  return ['fbCore'];
 }
 
 async function ensureActiveViewData({ force = false } = {}) {
@@ -2155,7 +1809,6 @@ async function ensureActiveViewData({ force = false } = {}) {
     await Promise.all(needed.map((s) => ensureDataSlice(s, { force })));
   } catch (err) {
     console.warn('View slice load failed:', err);
-    if (needed.includes('maneTotals')) render();
   }
 }
 
@@ -2170,7 +1823,7 @@ async function syncLiveArchive({ silent = false, force = true } = {}) {
     }
   } catch (err) {
     console.warn('Live sync failed:', err);
-    if (!state.maneMaps.length && !state.fbStages.length) {
+    if (!state.fbStages.length) {
       await ensureOfflineSnapshot();
       hydrateFromOfflineSnapshot();
     }
@@ -2178,7 +1831,7 @@ async function syncLiveArchive({ silent = false, force = true } = {}) {
       state.dataSource = 'offline';
       state.connected = true;
       state.errorNotice = '';
-    } else if (!state.maneScores.length && !state.fbRecords.length) {
+    } else if (!state.fbRecords.length) {
       state.dataSource = 'disconnected';
       state.connected = false;
       state.errorNotice = t('offlineSyncFail');
@@ -2201,7 +1854,7 @@ async function loadAllData({ keepOfflineOnFail = false, force = true } = {}) {
   await reviewedBoardRefresh;
   const coveredBoards = [...reviewedBoards];
   reviewedBoards.clear();
-  const hasVisibleData = state.mode === 'flashback' ? state.fbRecords.length > 0 : state.maneScores.length > 0;
+  const hasVisibleData = state.fbRecords.length > 0;
   if (!hasVisibleData) state.loading = true;
   renderChrome();
   try {
@@ -2215,7 +1868,7 @@ async function loadAllData({ keepOfflineOnFail = false, force = true } = {}) {
   } catch (err) {
     coveredBoards.forEach((board) => { reviewedBoards.add(board); });
     console.error(err);
-    if (!state.maneMaps.length && !state.fbStages.length) {
+    if (!state.fbStages.length) {
       await ensureOfflineSnapshot();
       hydrateFromOfflineSnapshot();
     }
@@ -2247,18 +1900,10 @@ function refreshReviewedBoards() {
   const boards = [...reviewedBoards];
   reviewedBoards.clear();
   const tasks = boards.map(async (board) => {
-    if (board === 'mane') {
-      loadedSlices.maneCore = false;
-      const toReload = ['maneCore'];
-      if (loadedSlices.maneTotals || state.manePage === 'totals') toReload.push('maneTotals');
-      if (loadedSlices.maneDaily || state.manePage === 'daily') toReload.push('maneDaily');
-      await Promise.all(toReload.map((s) => ensureDataSlice(s, { force: true, silentRender: true })));
-    } else {
-      loadedSlices.fbCore = false;
-      loadedSlices.fbCarries = false;
-      loadedSlices.fbPlayers = false;
-      await ensureDataSlice('fbCore', { force: true, silentRender: true });
-    }
+    loadedSlices.fbCore = false;
+    loadedSlices.fbCarries = false;
+    loadedSlices.fbPlayers = false;
+    await ensureDataSlice('fbCore', { force: true, silentRender: true });
   });
   reviewedBoardRefresh = Promise.allSettled(tasks).then((results) => {
     let failed = false;
@@ -2549,35 +2194,6 @@ function renderRankBadge(rank, lang = getLang()) {
   return `<span class="rank-badge" aria-label="${esc(aria)}">${String(rank).padStart(2, '0')}</span>`;
 }
 
-function renderGradeStamp(score, lang = getLang()) {
-  const g = resolveManeGrade(score, lang);
-  const titleText = `${g.subGrade || g.grade}${g.tag ? ` · ${g.tag}` : ''}`;
-  if (g.img) {
-    return `
-      <span class="grade-badge-wrap ${g.tier}" title="${esc(titleText)}">
-        <img class="grade-badge-img" src="${esc(g.img)}" alt="${esc(g.subGrade || g.grade)}" loading="lazy" decoding="async" />
-        ${g.tag ? `<span class="grade-mythic-pill">${esc(g.tag)}</span>` : ''}
-      </span>`;
-  }
-  return `<span class="grade-crest ${g.tier}" title="${esc(titleText)}"><span>${esc(g.grade)}</span></span>`;
-}
-
-function findManeSitewidePeak() {
-  const activeMapById = new Map(state.maneMaps.map((m) => [m.id, m]));
-  let best = null;
-  let bestScore = -1n;
-  for (const rec of state.maneScores) {
-    const map = activeMapById.get(rec.map_id);
-    if (!map) continue;
-    const s = BigInt(rec.score || 0);
-    if (s > bestScore || (s === bestScore && best && compareManeScore(rec, best.rec) < 0)) {
-      bestScore = s;
-      best = { rec, map, score: s };
-    }
-  }
-  return best;
-}
-
 function findFlashbackSitewidePeak() {
   const stageById = new Map(state.fbStages.map((s) => [s.id, s]));
   let best = null;
@@ -2600,29 +2216,16 @@ function renderChrome() {
   document.body.dataset.mode = state.mode;
   document.body.dataset.lang = lang;
   document.documentElement.lang = en ? 'en' : 'zh-CN';
-  document.title = state.mode === 'mane' ? t('pageTitleMane', {}, lang) : t('pageTitleFb', {}, lang);
+  document.title = L('Reverse: 1999 · Focused Flashback Leaderboard', '重返未来：1999 · 焦点闪回 玩家榜单', lang);
 
   const brandLink = $('#brandHomeLink');
   if (brandLink) brandLink.setAttribute('aria-label', t('brandHomeAria', {}, lang));
   const glyphEl = $('#brandGlyph');
-  if (glyphEl) glyphEl.textContent = state.mode === 'mane' ? t('brandGlyphMane', {}, lang) : t('brandGlyphFb', {}, lang);
+  if (glyphEl) glyphEl.textContent = t('brandGlyphFb', {}, lang);
   const titleEl = $('#brandTitle');
-  if (titleEl) titleEl.textContent = state.mode === 'mane' ? t('brandTitleMane', {}, lang) : t('brandTitleFb', {}, lang);
+  if (titleEl) titleEl.textContent = t('brandTitleFb', {}, lang);
   const subEl = $('#brandSub');
   if (subEl) subEl.textContent = t('brandSub', {}, lang);
-
-  const modeSwitcher = $('#modeSwitcher');
-  if (modeSwitcher) modeSwitcher.setAttribute('aria-label', t('modeSwitcherAria', {}, lang));
-  const modeManeLabel = $('#modeManeLabel');
-  if (modeManeLabel) modeManeLabel.textContent = t('modeMane', {}, lang);
-  const modeFbLabel = $('#modeFbLabel');
-  if (modeFbLabel) modeFbLabel.textContent = t('modeFlashback', {}, lang);
-
-  document.querySelectorAll('[data-mode-switch]').forEach((btn) => {
-    const active = btn.dataset.modeSwitch === state.mode;
-    btn.classList.toggle('active', active);
-    btn.setAttribute('aria-selected', String(active));
-  });
 
   document.querySelectorAll('[data-set-lang]').forEach((btn) => {
     const active = btn.dataset.setLang === lang;
@@ -2656,12 +2259,11 @@ function renderChrome() {
     syncBtn.textContent = state.syncingLive ? t('statusSyncing', {}, lang) : `${t('btnSyncLive', {}, lang)} ↻`;
   }
 
-  const canSubmitMane = state.connected && state.maneMaps.some(isMapOpen);
   const openFbVersionIds = new Set(state.fbVersions.filter(isVersionOpen).map((v) => v.id));
   const canSubmitFb = state.connected && state.fbStages.some((s) => openFbVersionIds.has(s.version_id));
   const submitBtn = $('#submitBtn');
   if (submitBtn) {
-    submitBtn.disabled = state.mode === 'mane' ? !canSubmitMane : !canSubmitFb;
+    submitBtn.disabled = !canSubmitFb;
     const submitMain = $('#submitBtnMain');
     const submitSub = $('#submitBtnSub');
     if (submitMain) {
@@ -2670,7 +2272,7 @@ function renderChrome() {
         : `＋ 投稿<span class="cta-ext">成绩</span>`;
     }
     if (submitSub) {
-      submitSub.textContent = state.mode === 'mane' ? t('ctaSubMane', {}, lang) : t('ctaSubFb', {}, lang);
+      submitSub.textContent = t('ctaSubFb', {}, lang);
     }
   }
 
@@ -2705,25 +2307,17 @@ function renderChrome() {
   // Secondary Navigation
   const subnavBar = $('#subnavBar');
   if (subnavBar) subnavBar.setAttribute('aria-label', t('subnavAria', {}, lang));
-  const tabs = state.mode === 'mane'
-    ? [
-        ['scores', t('navScores', {}, lang)],
-        ['daily', t('navDaily', {}, lang)],
-        ['totals', t('navTotals', {}, lang)],
-        ['players', t('navPlayers', {}, lang)],
-        ['rules', t('navRules', {}, lang)]
-      ]
-    : [
-        ['leaderboard', t('navFbLeaderboard', {}, lang)],
-        ['carries', t('navFbCarries', {}, lang)],
-        ['players', t('navFbPlayers', {}, lang)],
-        ['rules', t('navFbRules', {}, lang)]
-      ];
-  const activePage = state.mode === 'mane' ? state.manePage : state.fbPage;
+  const tabs = [
+    ['leaderboard', t('navFbLeaderboard', {}, lang)],
+    ['carries', t('navFbCarries', {}, lang)],
+    ['players', t('navFbPlayers', {}, lang)],
+    ['rules', t('navFbRules', {}, lang)]
+  ];
+  const activePage = state.fbPage;
   const subnavTabsHtml = tabs.map(([key, label]) =>
     `<button type="button" class="subnav-tab ${key === activePage ? 'active' : ''}" data-subpage="${key}">${esc(label)}</button>`
   ).join('');
-  const subnavMetaText = state.mode === 'mane' ? t('subnavMetaMane', {}, lang) : t('subnavMetaFb', {}, lang);
+  const subnavMetaText = t('subnavMetaFb', {}, lang);
   const subnavTabsEl = $('#subnavTabs');
   const subnavMetaEl = $('#subnavMeta');
   if (subnavTabsEl) {
@@ -2752,15 +2346,9 @@ function renderChrome() {
   // Localized Footer
   const footerEl = $('#siteFooter');
   if (footerEl) {
-    const wikiManeHref = en
-      ? 'https://reverse1999.fandom.com/wiki/Mane%27s_Bulletin'
-      : 'https://res1999.huijiwiki.com/wiki/%E9%AC%83%E6%AF%9B%E9%82%AE%E6%8A%A5';
     const wikiFbHref = en
       ? 'https://reverse1999.fandom.com/wiki/Focused_Flashback'
       : 'https://res1999.huijiwiki.com/wiki/%E7%84%A6%E7%82%B9%E9%97%AA%E5%9B%9E';
-    const wikiManeLabel = en
-      ? "Reverse: 1999 Wiki · Mane's Bulletin ↗"
-      : t('footerWikiMane', {}, lang);
     const wikiFbLabel = en
       ? 'Reverse: 1999 Wiki · Focused Flashback ↗'
       : t('footerWikiFb', {}, lang);
@@ -2773,13 +2361,12 @@ function renderChrome() {
         <div class="footer-col">
           <div class="footer-brand">
             <strong>${esc(t('footerBrandTitle', {}, lang))}</strong>
-            <span>${esc(t('footerBrandSub', {}, lang))}</span>
+            <span>${esc(L('Focused Flashback Speedruns', '焦点闪回最短回合榜', lang))}</span>
           </div>
           <p class="footer-credits">${creditsHtml}</p>
         </div>
         <div class="footer-col footer-links">
           <div class="footer-ref-links">
-            <a href="${esc(wikiManeHref)}" target="_blank" rel="noopener noreferrer">${esc(wikiManeLabel)}</a>
             <a href="${esc(wikiFbHref)}" target="_blank" rel="noopener noreferrer">${esc(wikiFbLabel)}</a>
           </div>
           <p class="footer-disclaimer">${esc(t('footerDisclaimer', {}, lang))}</p>
@@ -2790,111 +2377,56 @@ function renderChrome() {
 
 function renderMasthead() {
   const lang = getLang();
-  const issue = localizeIssueMeta(window.LEADERBOARD_CONFIG?.issueMeta, lang);
 
-  if (state.mode === 'mane') {
-    const newMaps = activeManeMaps('new');
-    const rerunMaps = activeManeMaps('rerun');
-    const players = new Set(state.maneScores.map((r) => normKey(r.display_name)).filter(Boolean)).size;
-    const peak = findManeSitewidePeak();
-    const peakBossArt = peak ? resolveBossAsset(peak.map.name, peak.map.section) : null;
-    const peakGrade = peak ? resolveManeGrade(peak.score, lang) : null;
-    const peakSource = peak
-      ? `${displayBossName(peak.map.name, lang)} · ${localizeDivisionShort(peak.rec.division, lang)}`
-      : t('sitePeakFallback', {}, lang);
+  const activeVer = state.fbVersions.find((v) => v.id === state.fbVersionId) || state.fbVersions[0];
+  const activePlayers = buildMergedFlashbackPlayers(state.fbVersionId).length;
+  const peak = findFlashbackSitewidePeak();
+  const peakArt = peak ? resolveFlashbackStageArt(peak.stage) : null;
+  const peakSource = peak
+    ? `${cleanStageDisplayName(peak.stage.name, lang)} · ${localizeDivisionShort(peak.rec.group_code, lang)}`
+    : t('fbRoundWindowFallback', {}, lang);
 
-    $('#masthead').innerHTML = `
-      <span class="masthead-stencil" aria-hidden="true">MANE’S BULLETIN</span>
-      <div class="masthead-identity">
-        <div class="masthead-title-row">
-          <span class="title-seal-orb" aria-hidden="true"></span>
-          <h1>${esc(t('maneTitle', {}, lang))}</h1>
-          <span class="masthead-en">${esc(t('maneEnTag', {}, lang))}</span>
-        </div>
-        <span class="masthead-edition-ribbon">
-          <span class="edition-hourglass" aria-hidden="true">⧗</span>
-          <span>${esc(issue.fullLabel)}</span>
-          <span class="edition-sep" aria-hidden="true"></span>
-          <span class="edition-badge-text">${esc(maneSectionTitle(lang))}</span>
-        </span>
-        <p class="masthead-motto">${esc(t('maneMotto', {}, lang))}</p>
+  $('#masthead').innerHTML = `
+    <span class="masthead-stencil" aria-hidden="true">FLASHBACK</span>
+    <div class="astrolabe-ornament" aria-hidden="true"></div>
+    <div class="masthead-identity">
+      <div class="masthead-title-row">
+        <span class="title-seal-orb" aria-hidden="true"></span>
+        <h1>${esc(t('fbTitle', {}, lang))}</h1>
+        <span class="masthead-en">${esc(t('fbEnTag', {}, lang))}</span>
       </div>
-      <div class="masthead-metrics" aria-label="${esc(t('mastheadMetricsAria', {}, lang))}">
-        <div class="mstat-cell">
-          <strong>${state.maneScores.length || '—'}</strong>
-          <small>${esc(t('metricRecords', {}, lang))}</small>
-        </div>
-        <div class="mstat-cell">
-          <strong>${players || '—'}</strong>
-          <small>${esc(t('metricInvestigators', {}, lang))}</small>
-        </div>
-        <div class="mstat-cell">
-          <strong>${newMaps.length} / ${rerunMaps.length}</strong>
-          <small>${esc(t('metricBosses', {}, lang))}</small>
-        </div>
-        ${peak
-          ? `<button type="button" class="mstat-cell mstat-jump is-peak-card" data-jump-mane-record="${esc(peak.rec.id)}" data-jump-section="${esc(peak.map.section)}" data-jump-map="${esc(peak.map.id)}" data-jump-div="${esc(peak.rec.division)}" title="${esc(t('jumpPeakTitle', { source: peakSource }, lang))}">
-               ${peakBossArt?.thumb ? `<span class="peak-card-art" style="background-image:url('${esc(peakBossArt.thumb)}')" aria-hidden="true"></span>` : ''}
-               <div class="peak-card-top">
-                 ${peakGrade?.img ? `<img class="peak-mini-grade" src="${esc(peakGrade.img)}" alt="" aria-hidden="true" />` : ''}
-                 <strong>${formatScore(peak.score, lang)}</strong>
-               </div>
-               <small><span class="jump-tag">${esc(t('jumpTagPeak', {}, lang))}</span><span class="jump-desc">${esc(peakSource)} ↗</span></small>
-             </button>`
-          : `<div class="mstat-cell"><strong>—</strong><small>${esc(t('metricSitePeak', {}, lang))}</small></div>`
-        }
-      </div>`;
-  } else {
-    const activeVer = state.fbVersions.find((v) => v.id === state.fbVersionId) || state.fbVersions[0];
-    const activePlayers = buildMergedFlashbackPlayers(state.fbVersionId).length;
-    const peak = findFlashbackSitewidePeak();
-    const peakArt = peak ? resolveFlashbackStageArt(peak.stage) : null;
-    const peakSource = peak
-      ? `${cleanStageDisplayName(peak.stage.name, lang)} · ${localizeDivisionShort(peak.rec.group_code, lang)}`
-      : t('fbRoundWindowFallback', {}, lang);
-
-    $('#masthead').innerHTML = `
-      <span class="masthead-stencil" aria-hidden="true">FLASHBACK</span>
-      <div class="astrolabe-ornament" aria-hidden="true"></div>
-      <div class="masthead-identity">
-        <div class="masthead-title-row">
-          <span class="title-seal-orb" aria-hidden="true"></span>
-          <h1>${esc(t('fbTitle', {}, lang))}</h1>
-          <span class="masthead-en">${esc(t('fbEnTag', {}, lang))}</span>
-        </div>
-        <span class="masthead-edition-ribbon">
-          <span class="edition-hourglass" aria-hidden="true">⧗</span>
-          <span>${esc(activeVer ? localizeVersionLabel(activeVer, lang) : t('fbCycleFallback', {}, lang))}</span>
-          <span class="edition-sep" aria-hidden="true"></span>
-          <span class="edition-badge-text">${esc(t('fbRoundLimitTag', {}, lang))}</span>
-        </span>
-        <p class="masthead-motto">${esc(t('fbMotto', {}, lang))}</p>
+      <span class="masthead-edition-ribbon">
+        <span class="edition-hourglass" aria-hidden="true">⧗</span>
+        <span>${esc(activeVer ? localizeVersionLabel(activeVer, lang) : t('fbCycleFallback', {}, lang))}</span>
+        <span class="edition-sep" aria-hidden="true"></span>
+        <span class="edition-badge-text">${esc(t('fbRoundLimitTag', {}, lang))}</span>
+      </span>
+      <p class="masthead-motto">${esc(t('fbMotto', {}, lang))}</p>
+    </div>
+    <div class="masthead-metrics" aria-label="${esc(t('fbMetricsAria', {}, lang))}">
+      <div class="mstat-cell">
+        <strong>${uniqueFlashbackRuns().length || '—'}</strong>
+        <small>${esc(t('metricRecords', {}, lang))}</small>
       </div>
-      <div class="masthead-metrics" aria-label="${esc(t('fbMetricsAria', {}, lang))}">
-        <div class="mstat-cell">
-          <strong>${uniqueFlashbackRuns().length || '—'}</strong>
-          <small>${esc(t('metricRecords', {}, lang))}</small>
-        </div>
-        <div class="mstat-cell">
-          <strong>${activePlayers || '—'}</strong>
-          <small>${esc(t('metricHonoredPlayers', {}, lang))}</small>
-        </div>
-        <div class="mstat-cell">
-          <strong>${state.fbVersions.length || '—'}</strong>
-          <small>${esc(t('metricCycles', {}, lang))}</small>
-        </div>
-        ${peak
-          ? `<button type="button" class="mstat-cell mstat-jump is-peak-card" data-jump-fb-record="${esc(peak.rec.id)}" data-jump-ver="${esc(peak.stage.version_id)}" data-jump-stage="${esc(peak.stage.id)}" data-jump-grp="${esc(peak.rec.group_code)}" title="${esc(t('jumpFastestTitle', { source: peakSource }, lang))}">
-               ${peakArt?.thumb ? `<span class="peak-card-art" style="background-image:url('${esc(peakArt.thumb)}')" aria-hidden="true"></span>` : ''}
-               <div class="peak-card-top">
-                 <strong>${esc(formatRounds(peak.rec.rounds, lang))}</strong>
-               </div>
-               <small><span class="jump-tag">${esc(t('jumpTagFastest', {}, lang))}</span><span class="jump-desc">${esc(peakSource)} ↗</span></small>
-             </button>`
-          : `<div class="mstat-cell"><strong>06</strong><small>${esc(t('fbRoundCap', {}, lang))}</small></div>`
-        }
-      </div>`;
-  }
+      <div class="mstat-cell">
+        <strong>${activePlayers || '—'}</strong>
+        <small>${esc(t('metricHonoredPlayers', {}, lang))}</small>
+      </div>
+      <div class="mstat-cell">
+        <strong>${state.fbVersions.length || '—'}</strong>
+        <small>${esc(t('metricCycles', {}, lang))}</small>
+      </div>
+      ${peak
+        ? `<button type="button" class="mstat-cell mstat-jump is-peak-card" data-jump-fb-record="${esc(peak.rec.id)}" data-jump-ver="${esc(peak.stage.version_id)}" data-jump-stage="${esc(peak.stage.id)}" data-jump-grp="${esc(peak.rec.group_code)}" title="${esc(t('jumpFastestTitle', { source: peakSource }, lang))}">
+             ${peakArt?.thumb ? `<span class="peak-card-art" style="background-image:url('${esc(peakArt.thumb)}')" aria-hidden="true"></span>` : ''}
+             <div class="peak-card-top">
+               <strong>${esc(formatRounds(peak.rec.rounds, lang))}</strong>
+             </div>
+             <small><span class="jump-tag">${esc(t('jumpTagFastest', {}, lang))}</span><span class="jump-desc">${esc(peakSource)} ↗</span></small>
+           </button>`
+        : `<div class="mstat-cell"><strong>06</strong><small>${esc(t('fbRoundCap', {}, lang))}</small></div>`
+      }
+    </div>`;
 }
 
 /* ==================== Mechanics Drawers, Status Glossary, Board Intel, Dossiers & Comparison ==================== */
@@ -2984,53 +2516,6 @@ function renderMechCounterTipsHtml(mech, lang = getLang()) {
     </div>`;
 }
 
-function renderManeBossMechanicsDrawer(mech, lang = getLang()) {
-  if (!mech || !state.maneMechOpen) return '';
-  return `
-    <div class="boss-mech-drawer" role="region" aria-label="${esc(t('mechAriaMane', {}, lang))}">
-      <div class="mech-drawer-top">
-        <div class="mech-top-meta">
-          <span class="mech-badge">${esc(mech.modeTag)}</span>
-          <span class="mech-field-tag">${esc(mech.battlefield)}</span>
-          <span class="mech-favored">${esc(mech.favoredText)}</span>
-        </div>
-        <button type="button" class="mech-close-btn" data-action="toggle-mane-mech">${esc(t('btnCollapseMech', {}, lang))}</button>
-      </div>
-
-      <div class="mech-env-block">
-        <div class="mech-section-label">${esc(t('mechEnvLabel', {}, lang))}</div>
-        <ul class="mech-env-list">
-          ${(mech.envRules || []).map((line) => `<li>${highlightMechText(line, lang)}</li>`).join('')}
-        </ul>
-      </div>
-
-      <div class="mech-passives-block">
-        <div class="mech-section-label">${esc(t('mechPassivesLabel', {}, lang))}</div>
-        <div class="mech-passives-grid">
-          ${(mech.passives || []).map((p) => `
-            <div class="mech-passive-card">
-              <strong>${esc(p.name)}</strong>
-              <p>${highlightMechText(p.desc, lang)}</p>
-            </div>`).join('')}
-        </div>
-      </div>
-
-      ${renderMechCounterTipsHtml(mech, lang)}
-
-      ${mech.thresholds?.length ? `
-        <div class="mech-thresholds-block">
-          <div class="mech-section-label">${esc(t('mechThresholdsLabel', {}, lang))}</div>
-          <div class="mech-threshold-grid">
-            ${mech.thresholds.map((step) => `
-              <div class="mech-threshold-item">
-                <span class="mech-score-pill">${esc(step.score)}</span>
-                <p>${highlightMechText(step.desc, lang)}</p>
-              </div>`).join('')}
-          </div>
-        </div>` : ''}
-    </div>`;
-}
-
 function renderFlashbackStageMechanicsDrawer(mech, lang = getLang()) {
   if (!mech || !state.fbMechOpen) return '';
   return `
@@ -3066,8 +2551,7 @@ function renderFlashbackStageMechanicsDrawer(mech, lang = getLang()) {
 }
 
 function renderBoardIntelBar(mode, ranked, allBoardRecords, lang = getLang()) {
-  const isMane = mode === 'mane';
-  const getCarryStr = (r) => (isMane ? r.carry : r.carry_name);
+  const getCarryStr = (r) => r.carry_name;
   const total = ranked.length;
 
   let bodyHtml = '';
@@ -3116,86 +2600,40 @@ function renderBoardIntelBar(mode, ranked, allBoardRecords, lang = getLang()) {
         .sort((a, b) => (b.count - a.count) || displayPsychubeName(a.psy, lang).localeCompare(displayPsychubeName(b.psy, lang), locale))
         .slice(0, 6);
 
-      // 4. Score or Round Distribution + P0 vs P5 Peak
-      let distCardHtml = '';
-      if (isMane) {
-        const scores = ranked.map((r) => Number(r.score || 0)).filter((n) => Number.isFinite(n)).sort((a, b) => a - b);
-        const mid = Math.floor(scores.length / 2);
-        const median = scores.length
-          ? (scores.length % 2 === 1 ? scores[mid] : Math.round((scores[mid - 1] + scores[mid]) / 2))
-          : 0;
-        const buckets = [
-          { label: isEn(lang) ? '<10M' : '<1千万', min: 0, max: 10000000, count: 0 },
-          { label: isEn(lang) ? '10M+' : '1千万+', min: 10000000, max: 30000000, count: 0 },
-          { label: isEn(lang) ? '30M+' : '3千万+', min: 30000000, max: 50000000, count: 0 },
-          { label: isEn(lang) ? '50M+' : '5千万+', min: 50000000, max: 100000000, count: 0 },
-          { label: isEn(lang) ? '100M+' : '1亿+', min: 100000000, max: Infinity, count: 0 }
-        ];
-        for (const s of scores) {
-          const hit = buckets.find((b) => s >= b.min && s < b.max);
-          if (hit) hit.count += 1;
-        }
-        const maxBucket = Math.max(1, ...buckets.map((b) => b.count));
-        const p0Best = allBoardRecords.filter((r) => r.division === 'zero').sort(compareManeScore)[0];
-        const p5Best = allBoardRecords.filter((r) => r.division === 'max').sort(compareManeScore)[0];
+      // 4. Round distribution and best clears in each group
+      const roundVals = ranked.map((r) => Number(r.rounds)).filter((n) => Number.isFinite(n));
+      const avg = roundVals.length ? (roundVals.reduce((a, b) => a + b, 0) / roundVals.length).toFixed(1) : '—';
+      const buckets = [0, 1, 2, 3, 4, 5, 6].map((r) => ({
+        r,
+        label: `${r}R`,
+        count: roundVals.filter((v) => v === r).length
+      }));
+      const maxBucket = Math.max(1, ...buckets.map((b) => b.count));
+      const p0Best = allBoardRecords.filter((r) => r.group_code === 'zero').sort(compareFlashbackRecord)[0];
+      const p5Best = allBoardRecords.filter((r) => r.group_code === 'max').sort(compareFlashbackRecord)[0];
 
-        distCardHtml = `
-          <div class="intel-card">
-            <div class="intel-card-head">
-              <span>${esc(t('intelScoreDist', {}, lang))}</span>
-              <small>${esc(t('intelMedianScore', {}, lang))}: ${esc(formatCompactScore(median, lang))}</small>
-            </div>
-            <div class="intel-dist-chart">
-              ${buckets.map((b) => {
-                const h = b.count ? Math.max(6, Math.round((b.count / maxBucket) * 44)) : 4;
-                return `
-                  <div class="intel-dist-col" title="${esc(b.label)}: ${esc(formatEntries(b.count, lang))}">
-                    <span>${b.count}</span>
-                    <span class="intel-dist-bar" style="height:${h}px;opacity:${b.count ? 1 : 0.28}"></span>
-                    <span>${esc(b.label)}</span>
-                  </div>`;
-              }).join('')}
-            </div>
-            <div class="intel-peak-diff" title="${esc(t('intelPeakCompare', {}, lang))}">
-              <span>${esc(t('intelPeakP0', {}, lang))}: <strong>${p0Best ? esc(formatCompactScore(p0Best.score, lang)) : '—'}</strong></span>
-              <span>${esc(t('intelPeakP5', {}, lang))}: <strong>${p5Best ? esc(formatCompactScore(p5Best.score, lang)) : '—'}</strong></span>
-            </div>
-          </div>`;
-      } else {
-        const roundVals = ranked.map((r) => Number(r.rounds)).filter((n) => Number.isFinite(n));
-        const avg = roundVals.length ? (roundVals.reduce((a, b) => a + b, 0) / roundVals.length).toFixed(1) : '—';
-        const buckets = [0, 1, 2, 3, 4, 5, 6].map((r) => ({
-          r,
-          label: `${r}R`,
-          count: roundVals.filter((v) => v === r).length
-        }));
-        const maxBucket = Math.max(1, ...buckets.map((b) => b.count));
-        const p0Best = allBoardRecords.filter((r) => r.group_code === 'zero').sort(compareFlashbackRecord)[0];
-        const p5Best = allBoardRecords.filter((r) => r.group_code === 'max').sort(compareFlashbackRecord)[0];
-
-        distCardHtml = `
-          <div class="intel-card">
-            <div class="intel-card-head">
-              <span>${esc(t('intelRoundDist', {}, lang))}</span>
-              <small>${esc(t('intelAvgRounds', {}, lang))}: ${esc(avg === '—' ? '—' : `${avg}R`)}</small>
-            </div>
-            <div class="intel-dist-chart">
-              ${buckets.map((b) => {
-                const h = b.count ? Math.max(6, Math.round((b.count / maxBucket) * 44)) : 4;
-                return `
-                  <div class="intel-dist-col" title="${esc(formatRounds(b.r, lang))}: ${esc(formatEntries(b.count, lang))}">
-                    <span>${b.count}</span>
-                    <span class="intel-dist-bar" style="height:${h}px;opacity:${b.count ? 1 : 0.28}"></span>
-                    <span>${esc(b.label)}</span>
-                  </div>`;
-              }).join('')}
-            </div>
-            <div class="intel-peak-diff" title="${esc(t('intelPeakCompare', {}, lang))}">
-              <span>${esc(t('intelPeakP0', {}, lang))}: <strong>${p0Best ? esc(formatRounds(p0Best.rounds, lang)) : '—'}</strong></span>
-              <span>${esc(t('intelPeakP5', {}, lang))}: <strong>${p5Best ? esc(formatRounds(p5Best.rounds, lang)) : '—'}</strong></span>
-            </div>
-          </div>`;
-      }
+      const distCardHtml = `
+        <div class="intel-card">
+          <div class="intel-card-head">
+            <span>${esc(t('intelRoundDist', {}, lang))}</span>
+            <small>${esc(t('intelAvgRounds', {}, lang))}: ${esc(avg === '—' ? '—' : `${avg}R`)}</small>
+          </div>
+          <div class="intel-dist-chart">
+            ${buckets.map((b) => {
+              const h = b.count ? Math.max(6, Math.round((b.count / maxBucket) * 44)) : 4;
+              return `
+                <div class="intel-dist-col" title="${esc(formatRounds(b.r, lang))}: ${esc(formatEntries(b.count, lang))}">
+                  <span>${b.count}</span>
+                  <span class="intel-dist-bar" style="height:${h}px;opacity:${b.count ? 1 : 0.28}"></span>
+                  <span>${esc(b.label)}</span>
+                </div>`;
+            }).join('')}
+          </div>
+          <div class="intel-peak-diff" title="${esc(t('intelPeakCompare', {}, lang))}">
+            <span>${esc(t('intelPeakP0', {}, lang))}: <strong>${p0Best ? esc(formatRounds(p0Best.rounds, lang)) : '—'}</strong></span>
+            <span>${esc(t('intelPeakP5', {}, lang))}: <strong>${p5Best ? esc(formatRounds(p5Best.rounds, lang)) : '—'}</strong></span>
+          </div>
+        </div>`;
 
       bodyHtml = `
         <div class="intel-grid" style="grid-template-columns:repeat(auto-fit,minmax(215px,1fr))">
@@ -3300,17 +2738,11 @@ function renderBoardIntelBar(mode, ranked, allBoardRecords, lang = getLang()) {
 }
 
 function renderRowIntelColumnHtml({
-  mode,
   record,
-  rank,
   resonanceCodes,
-  boardPeak,
-  mapName = '',
-  stageFastest,
   lang = getLang()
 }) {
-  const isMane = mode === 'mane';
-  const carryRaw = isMane ? record.carry : record.carry_name;
+  const carryRaw = record.carry_name;
   const { archetypes } = detectTeamArchetypes(record.team, carryRaw, lang);
 
   // 1. Archetype Chips + Optional Resonance Code Count
@@ -3318,49 +2750,13 @@ function renderRowIntelColumnHtml({
   const resCount = resonanceCodes.filter(Boolean).length;
   const resBadge = resCount > 0 ? `<span class="row-res-badge">${esc(t('rowResCodesCount', { n: resCount }, lang))}</span>` : '';
 
-  // 2. Boss Mechanism Appraisal Rail (Collector's Edition I–VI stages only; omit relative-to-peak %)
-  let peakMeterHtml = '';
-  if (isMane) {
-    const appraisal = mapName ? getBossThresholdProgress(mapName, record.score, lang) : null;
-    const thresholds = appraisal?.thresholds || [];
-    if (thresholds.length) {
-      const railHtml = thresholds.map((step, i) => {
-        const rom = step.roman || toRoman(i + 1);
-        const nextStep = thresholds[i + 1];
-        const node = `<span class="row-appraisal-node ${step.reached ? 'is-cleared' : ''}" title="${esc(rom)} · ${esc(step.scoreLabel)}">${esc(rom)}</span>`;
-        const link = nextStep
-          ? `<span class="row-appraisal-link ${step.reached && nextStep.reached ? 'is-cleared' : ''}" aria-hidden="true"></span>`
-          : '';
-        return node + link;
-      }).join('');
-      peakMeterHtml = `
-        <div class="row-peak-meter has-appraisal-rail">
-          <div class="row-appraisal-rail" aria-label="${esc(t('appraisalActiveLabel', {}, lang))}">${railHtml}</div>
-        </div>`;
-    }
-  }
-
   return `
     <div class="row-intel-col">
       ${(archChipsHtml || resBadge) ? `<div class="row-archetype-strip">${archChipsHtml}${resBadge}</div>` : ''}
-      ${peakMeterHtml}
     </div>`;
 }
 
 /* ==================== V2 Deep Dossier Modals (Arcanist, Psychube, Investigator) ==================== */
-function scheduleDossierCrossHydration(type, key, reopenFn) {
-  if (state.dataSource !== 'live') return;
-  const want = ['maneCore', 'fbCore'];
-  if (type === 'player') want.push('maneDaily');
-  const missing = want.filter((s) => !loadedSlices[s]);
-  if (!missing.length) return;
-  Promise.allSettled(missing.map((s) => ensureDataSlice(s, { silentRender: true }))).then(() => {
-    if (state.activeDossierModal?.type === type && state.activeDossierModal?.key === key && $('#modalOverlay')) {
-      reopenFn();
-    }
-  });
-}
-
 function openArcanistDossier(rawName) {
   const lang = getLang();
   const detail = getArcanistDetail(rawName, lang);
@@ -3379,29 +2775,21 @@ function openArcanistDossier(rawName) {
         return lbl ? (isEn(lang) ? lbl.en : lbl.zh) : r;
       });
 
-  let maneCount = 0;
   let fbCount = 0;
   let carryCount = 0;
-  let peakManeScore = 0n;
   let fastestFb = null;
   const teammateCounts = new Map();
   const psyCounts = new Map();
 
-  const tallyRun = (team, carryStr, psychubes, isMane, metricVal) => {
+  const tallyRun = (team, carryStr, psychubes, metricVal) => {
     const members = extractLineupCharacterNames(team, carryStr);
     const carries = splitCarries(carryStr);
     const hasChar = members.some((m) => canonicalCharacterKey(m) === targetKey) ||
       carries.some((c) => canonicalCharacterKey(c) === targetKey);
     if (!hasChar) return;
-    if (isMane) {
-      maneCount += 1;
-      const sc = BigInt(metricVal || 0);
-      if (sc > peakManeScore) peakManeScore = sc;
-    } else {
-      fbCount += 1;
-      const r = Number(metricVal);
-      if (Number.isFinite(r) && (fastestFb === null || r < fastestFb)) fastestFb = r;
-    }
+    fbCount += 1;
+    const r = Number(metricVal);
+    if (Number.isFinite(r) && (fastestFb === null || r < fastestFb)) fastestFb = r;
     if (carries.some((c) => canonicalCharacterKey(c) === targetKey)) carryCount += 1;
 
     const seenMate = new Set();
@@ -3431,17 +2819,12 @@ function openArcanistDossier(rawName) {
     }
   };
 
-  for (const r of state.maneScores) {
-    const { psychubes } = extractRecordBuilds(r);
-    tallyRun(r.team, r.carry, psychubes, true, r.score);
-  }
   for (const r of uniqueFlashbackRuns()) {
     const { psychubes } = extractRecordBuilds(r);
-    tallyRun(r.team, r.carry_name, psychubes, false, r.rounds);
+    tallyRun(r.team, r.carry_name, psychubes, r.rounds);
   }
 
-  const totalRuns = maneCount + fbCount;
-  const carryRate = totalRuns > 0 ? `${Math.round((carryCount / totalRuns) * 100)}%` : '—';
+  const carryRate = fbCount > 0 ? `${Math.round((carryCount / fbCount) * 100)}%` : '—';
   const topMates = [...teammateCounts.values()].sort((a, b) => b.count - a.count).slice(0, 6);
   const topPsys = [...psyCounts.values()].sort((a, b) => b.count - a.count).slice(0, 6);
   const subName = !isEn(lang) && detail.en && detail.en !== detail.displayName ? detail.en : '';
@@ -3474,10 +2857,6 @@ function openArcanistDossier(rawName) {
     <div class="dossier-section-title"><span>${esc(t('dossierArchiveStats', {}, lang))}</span></div>
     <div class="dossier-stat-grid">
       <div class="dossier-stat-box">
-        <strong>${maneCount}</strong>
-        <small>${esc(t('dossierManeAppearances', {}, lang))}</small>
-      </div>
-      <div class="dossier-stat-box">
         <strong>${fbCount}</strong>
         <small>${esc(t('dossierFbAppearances', {}, lang))}</small>
       </div>
@@ -3486,8 +2865,8 @@ function openArcanistDossier(rawName) {
         <small>${esc(t('dossierMainDpsRate', {}, lang))}</small>
       </div>
       <div class="dossier-stat-box">
-        <strong>${peakManeScore > 0n ? esc(formatCompactScore(peakManeScore, lang)) : (fastestFb !== null ? esc(formatRounds(fastestFb, lang)) : '—')}</strong>
-        <small>${esc(peakManeScore > 0n ? t('dossierPeakScore', {}, lang) : t('dossierFastestClear', {}, lang))}</small>
+        <strong>${fastestFb !== null ? esc(formatRounds(fastestFb, lang)) : '—'}</strong>
+        <small>${esc(t('dossierFastestClear', {}, lang))}</small>
       </div>
     </div>
 
@@ -3526,7 +2905,6 @@ function openArcanistDossier(rawName) {
       ${detail.wikiUrl ? `<a class="outline-btn" href="${esc(detail.wikiUrl)}" target="_blank" rel="noopener noreferrer">${esc(t('dossierOpenWiki', {}, lang))}</a>` : ''}
       <button type="button" class="ghost-btn" data-action="close-modal">${esc(t('btnClose', {}, lang))}</button>
     </div>`, true);
-  scheduleDossierCrossHydration('arcanist', String(rawName), () => openArcanistDossier(rawName));
 }
 
 const CIRCLED_NUMS = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧'];
@@ -3639,7 +3017,6 @@ function openPsychubeDossier(rawPsy) {
       }
     }
   };
-  scanRecords(state.maneScores, (r) => r.carry);
   scanRecords(uniqueFlashbackRuns(), (r) => r.carry_name);
 
   const topCarriers = [...carrierCounts.values()].sort((a, b) => b.count - a.count).slice(0, 6);
@@ -3710,7 +3087,6 @@ function openPsychubeDossier(rawPsy) {
       ${detail.wikiUrl ? `<a class="outline-btn" href="${esc(detail.wikiUrl)}" target="_blank" rel="noopener noreferrer">${esc(t('dossierOpenWiki', {}, lang))}</a>` : ''}
       <button type="button" class="ghost-btn" data-action="close-modal">${esc(t('btnClose', {}, lang))}</button>
     </div>`, true);
-  scheduleDossierCrossHydration('psychube', String(detail.id), () => openPsychubeDossier(rawPsy));
 }
 
 function formatDossierLineupText(team, carryStr, lang = getLang()) {
@@ -3736,21 +3112,12 @@ function openInvestigatorDossier(playerName) {
   closeGlossaryPopover();
   state.activeDossierModal = { type: 'player', key: targetKey };
 
-  const mapById = new Map(state.maneMaps.map((m) => [m.id, m]));
   const stageById = new Map(state.fbStages.map((s) => [s.id, s]));
   const verById = new Map(state.fbVersions.map((v) => [v.id, v]));
 
-  // Compute exact ranks per board
-  const maneGroups = new Map();
-  for (const r of state.maneScores) {
-    const gk = `${r.map_id}::${r.division}`;
-    if (!maneGroups.has(gk)) maneGroups.set(gk, []);
-    maneGroups.get(gk).push(r);
-  }
   const runs = [];
   let crowns = 0;
   let podiums = 0;
-  let bestManeScore = 0n;
   let bestFbRounds = null;
   let canonicalHandle = playerName;
   const favCarryMap = new Map();
@@ -3764,34 +3131,6 @@ function openInvestigatorDossier(playerName) {
       else favCarryMap.set(ch.id, { char: ch, count: 1 });
     }
   };
-
-  for (const list of maneGroups.values()) {
-    list.sort(compareManeScore);
-    list.forEach((rec, idx) => {
-      if (normKey(rec.display_name) !== targetKey) return;
-      canonicalHandle = rec.display_name || canonicalHandle;
-      const rank = idx + 1;
-      if (rank === 1) crowns += 1;
-      if (rank <= 3) podiums += 1;
-      const sc = BigInt(rec.score || 0);
-      if (sc > bestManeScore) bestManeScore = sc;
-      addCarryCount(rec.carry);
-      const map = mapById.get(rec.map_id);
-      runs.push({
-        mode: 'mane',
-        id: rec.id,
-        rank,
-        title: map ? displayBossName(map.name, lang) : t('modeMane', {}, lang),
-        division: localizeDivisionShort(rec.division, lang),
-        metricText: formatScore(rec.score, lang),
-        carry: displayCarryNames(rec.carry, lang),
-        section: map?.section || 'new',
-        mapId: rec.map_id,
-        rawDiv: rec.division,
-        sortVal: Number(rec.score || 0)
-      });
-    });
-  }
 
   const fbGroups = new Map();
   for (const r of state.fbRecords) {
@@ -3831,26 +3170,8 @@ function openInvestigatorDossier(playerName) {
   runs.sort((a, b) => (a.rank - b.rank) || (b.sortVal - a.sortVal));
   const favCarries = [...favCarryMap.values()].sort((a, b) => b.count - a.count).slice(0, 6);
 
-  const activeManeIds = new Set(state.maneScores.map((r) => r.id));
   const activeFbIds = new Set(state.fbRecords.map((r) => r.id));
   const supersededByKey = new Map();
-  for (const rec of state.maneDailyScores || []) {
-    if (!rec?.id || activeManeIds.has(rec.id) || normKey(rec.display_name) !== targetKey) continue;
-    const key = `mane:${rec.id}`;
-    if (supersededByKey.has(key)) continue;
-    const map = mapById.get(rec.map_id);
-    supersededByKey.set(key, {
-      mode: 'mane',
-      id: rec.id,
-      title: map ? displayBossName(map.name, lang) : t('modeMane', {}, lang),
-      division: localizeDivisionShort(rec.division, lang),
-      metricText: formatScore(rec.score, lang),
-      carry: displayCarryNames(rec.carry, lang),
-      teamText: formatDossierLineupText(rec.team, rec.carry, lang),
-      dateMs: Date.parse(rec.approved_at || rec.created_at || '') || 0,
-      scoreVal: Number(rec.score || 0)
-    });
-  }
   for (const rec of state.fbApprovedRecords || []) {
     if (!rec?.id || activeFbIds.has(rec.id) || normKey(rec.display_name) !== targetKey) continue;
     const key = `flashback:${rec.id}`;
@@ -3900,8 +3221,8 @@ function openInvestigatorDossier(playerName) {
         <small>${esc(t('dossierPlayerRuns', {}, lang))}</small>
       </div>
       <div class="dossier-stat-box">
-        <strong>${bestManeScore > 0n ? esc(formatCompactScore(bestManeScore, lang)) : (bestFbRounds !== null ? esc(formatRounds(bestFbRounds, lang)) : '—')}</strong>
-        <small>${esc(bestManeScore > 0n ? t('dossierPlayerBestMane', {}, lang) : t('dossierPlayerBestFb', {}, lang))}</small>
+        <strong>${bestFbRounds !== null ? esc(formatRounds(bestFbRounds, lang)) : '—'}</strong>
+        <small>${esc(t('dossierPlayerBestFb', {}, lang))}</small>
       </div>
     </div>
 
@@ -3927,14 +3248,12 @@ function openInvestigatorDossier(playerName) {
     ${runs.length
       ? `<div class="dossier-run-list">
           ${runs.map((run) => {
-            const jumpAttrs = run.mode === 'mane'
-              ? `data-jump-mane-record="${esc(run.id)}" data-jump-section="${esc(run.section)}" data-jump-map="${esc(run.mapId)}" data-jump-div="${esc(run.rawDiv)}"`
-              : `data-jump-fb-record="${esc(run.id)}" data-jump-ver="${esc(run.verId)}" data-jump-stage="${esc(run.stageId)}" data-jump-grp="${esc(run.rawDiv)}"`;
+              const jumpAttrs = `data-jump-fb-record="${esc(run.id)}" data-jump-ver="${esc(run.verId)}" data-jump-stage="${esc(run.stageId)}" data-jump-grp="${esc(run.rawDiv)}"`;
             return `
               <div class="dossier-run-row">
                 <div style="min-width:0;flex:1">
                   <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-                    <span class="dossier-pill">${esc(run.mode === 'mane' ? t('modeMane', {}, lang) : t('modeFlashback', {}, lang))}</span>
+                    <span class="dossier-pill">${esc(t('modeFlashback', {}, lang))}</span>
                     <strong style="color:var(--gold)">#${run.rank}</strong>
                     <strong>${esc(run.title)}</strong>
                     <span style="color:var(--ink-muted)">(${esc(run.division)})</span>
@@ -3963,7 +3282,7 @@ function openInvestigatorDossier(playerName) {
              <div class="dossier-run-row is-superseded">
                <div style="min-width:0;flex:1">
                  <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-                   <span class="dossier-pill">${esc(run.mode === 'mane' ? t('modeMane', {}, lang) : t('modeFlashback', {}, lang))}</span>
+                   <span class="dossier-pill">${esc(t('modeFlashback', {}, lang))}</span>
                    <span class="dossier-superseded-pill">${esc(t('dossierSupersededTag', {}, lang))}</span>
                    <strong>${esc(run.title)}</strong>
                    <span style="color:var(--ink-muted)">(${esc(run.division)})</span>
@@ -3982,937 +3301,6 @@ function openInvestigatorDossier(playerName) {
     <div class="dossier-actions-row">
       <button type="button" class="ghost-btn" data-action="close-modal">${esc(t('btnClose', {}, lang))}</button>
     </div>`, true);
-  scheduleDossierCrossHydration('player', targetKey, () => openInvestigatorDossier(playerName));
-}
-
-/* ==================== Mane's Bulletin Pages ==================== */
-let maneDailyLoadSeq = 0;
-
-async function loadManeDailyRows({ date, division, mapIds }) {
-  if (isOfflineSandboxMode() && state.dataSource === 'offline') {
-    return filterOfflineDailyRows(state.maneDailyScores, { date, division, mapIds });
-  }
-  const [start, end] = beijingDayRange(date, getLang());
-  const filters = [
-    `approved_at=gte.${encodeURIComponent(start)}`,
-    `approved_at=lt.${encodeURIComponent(end)}`
-  ];
-  if (division) filters.push(`division=eq.${encodeURIComponent(division)}`);
-  if (mapIds.length) filters.push(`map_id=in.(${mapIds.map((id) => encodeURIComponent(id)).join(',')})`);
-  return restLoadPages(
-    'mane_daily_scores',
-    ['approved_at.desc', 'id.asc'],
-    'id,map_id,division,display_name,carry,team,score,approved_at,related_url',
-    filters.join('&')
-  );
-}
-
-function getEffectiveDailyDate() {
-  const { date } = state.maneDaily;
-  if (date && /^\d{4}-\d{2}-\d{2}$/.test(date)) return date;
-  if (isOfflineSandboxMode() && state.dataSource === 'offline') {
-    return latestOfflineDailyDate(state.maneDailyScores);
-  }
-  return todayInBeijing();
-}
-
-function renderManeDaily() {
-  const lang = getLang();
-  const { division, map } = state.maneDaily;
-  const today = todayInBeijing();
-  const yesterday = shiftBeijingDay(today, -1, lang);
-  const selectedDate = getEffectiveDailyDate();
-  const divLabels = divisionLabelsMap(lang);
-  const mapOptions = state.maneMaps.map((m) => [m.id, displayBossName(m.name, lang)]);
-  const offlineExportBtn = (isOfflineSandboxMode() && state.dataSource === 'offline')
-    ? `<button type="button" class="paper-btn btn-export-offline" data-action="export-offline-excel">${esc(t('btnExportExcel', {}, lang))}</button>`
-    : '';
-
-  // Active Beijing dates ribbon (up to 8 newest dates from state.maneDailyScores)
-  const dateCounts = new Map();
-  for (const row of state.maneDailyScores || []) {
-    const bt = beijingTime(row?.approved_at);
-    const day = bt ? bt.slice(0, 10) : '';
-    if (!day) continue;
-    dateCounts.set(day, (dateCounts.get(day) || 0) + 1);
-  }
-  const activeDates = [...dateCounts.entries()]
-    .sort((a, b) => b[0].localeCompare(a[0]))
-    .slice(0, 8);
-
-  const activeDatesBarHtml = activeDates.length
-    ? `<div class="daily-dates-bar" role="group" aria-label="${esc(t('dailyActiveDates', {}, lang))}">
-         <span style="font-family:var(--font-display);font-size:10px;letter-spacing:0.12em;color:var(--brass);text-transform:uppercase;flex-shrink:0">${esc(t('dailyActiveDates', {}, lang))}</span>
-         ${activeDates.map(([d, cnt]) => `
-           <button type="button" class="daily-date-chip ${d === selectedDate ? 'active' : ''}" data-mane-daily-date="${esc(d)}">
-             <span>${esc(d)}</span>
-             <small style="opacity:0.78">(${cnt})</small>
-           </button>`).join('')}
-       </div>`
-    : '';
-
-  return `<section class="board-panel">
-    <div class="board-header">
-      <div class="board-title-stack">
-        <h2>${esc(t('dailyTitle', {}, lang))}</h2>
-        <p class="board-subtitle">${esc(t('dailySubtitle', {}, lang))}${(isOfflineSandboxMode() && state.dataSource === 'offline') ? ` · ${esc(t('dailyOfflineHint', {}, lang))}` : ''}</p>
-      </div>
-      <div class="board-header-right">
-        ${offlineExportBtn}
-        <button type="button" class="outline-btn" data-action="refresh-mane-daily">${esc(t('btnRefresh', {}, lang))}</button>
-      </div>
-    </div>
-    <div class="daily-filter-grid">
-      <div class="field"><label for="maneDailyDate">${esc(t('dailyDateLabel', {}, lang))}</label>
-        <div class="daily-date-controls">
-          <button type="button" class="daily-quick-btn ${selectedDate === today ? 'active' : ''}" data-mane-daily-date="${today}">${esc(t('dailyToday', {}, lang))}</button>
-          <button type="button" class="daily-quick-btn ${selectedDate === yesterday ? 'active' : ''}" data-mane-daily-date="${yesterday}">${esc(t('dailyYesterday', {}, lang))}</button>
-          <input id="maneDailyDate" type="date" data-mane-daily="date" value="${selectedDate}" max="${today}" aria-label="${esc(t('dailyDateLabel', {}, lang))}" />
-        </div>
-      </div>
-      <div class="field"><label for="maneDailyDivision">${esc(t('fieldDivision', {}, lang))}</label>
-        <select id="maneDailyDivision" data-mane-daily="division">${optionsHtml([['', t('dailyAllDivisions', {}, lang)], ...Object.entries(divLabels)], division)}</select>
-      </div>
-      <div class="field"><label for="maneDailyMap">${esc(t('fieldBoss', {}, lang))}</label>
-        <select id="maneDailyMap" data-mane-daily="map">${optionsHtml([['', t('dailyAllMaps', {}, lang)], ...mapOptions], map)}</select>
-      </div>
-    </div>
-    ${activeDatesBarHtml}
-    <div id="maneDailyResults" data-date="${selectedDate}" aria-live="polite"><p class="board-foot">${esc(state.loading ? t('emptyTitleLoading', {}, lang) : t('dailyLoading', {}, lang))}</p></div>
-  </section>`;
-}
-
-async function fillManeDailyResults(host) {
-  const lang = getLang();
-  if (!state.connected) {
-    if (!state.loading) host.textContent = t('offlineSyncFail', {}, lang);
-    return;
-  }
-  const seq = ++maneDailyLoadSeq;
-  const selectedDate = host.dataset.date;
-  const { division, map } = state.maneDaily;
-  try {
-    const rows = await loadManeDailyRows({ date: selectedDate, division, mapIds: map ? [map] : [] });
-    if (!host.isConnected || seq !== maneDailyLoadSeq) return;
-    if (!rows.length) {
-      host.innerHTML = `<div class="empty-state"><h3>${esc(t('dailyEmpty', {}, lang))}</h3></div>`;
-      return;
-    }
-
-    const scoreById = new Map();
-    const rankById = new Map();
-    const byBoard = new Map();
-    for (const r of state.maneScores) {
-      scoreById.set(r.id, r);
-      const boardKey = `${r.map_id}::${r.division}`;
-      if (!byBoard.has(boardKey)) byBoard.set(boardKey, []);
-      byBoard.get(boardKey).push(r);
-    }
-    for (const list of byBoard.values()) {
-      list.sort(compareManeScore);
-      list.forEach((r, idx) => rankById.set(r.id, idx + 1));
-    }
-
-    const extraBuildsById = new Map();
-    const missingIds = rows.filter((r) => !scoreById.has(r.id)).map((r) => r.id);
-    if (missingIds.length && state.dataSource === 'live') {
-      try {
-        for (let i = 0; i < missingIds.length; i += 200) {
-          const chunk = missingIds.slice(i, i + 200);
-          const idList = chunk.map((id) => encodeURIComponent(id)).join(',');
-          const extra = await restFetchJson(`mane_entries?select=id%2Cteam_psychubes%2Cteam_resonance_codes&id=in.(${idList})`);
-          for (const entry of extra || []) extraBuildsById.set(entry.id, entry);
-        }
-      } catch (err) {
-        console.warn('Could not load extra daily builds:', err);
-      }
-      if (!host.isConnected || seq !== maneDailyLoadSeq) return;
-    }
-
-    const mapById = new Map(state.maneMaps.map((m) => [m.id, m]));
-    const teamJoiner = isEn(lang) ? ', ' : '、';
-    const rowsHtml = rows.map((row) => {
-      const mapObj = mapById.get(row.map_id);
-      const section = mapObj?.section || 'new';
-      const bossAsset = resolveBossAsset(mapObj?.name || '', section);
-      const bossTitle = mapObj ? displayBossName(mapObj.name, lang) : t('modeMane', {}, lang);
-      const bossSub = mapObj ? displayBossSubtitle(mapObj.name, section, lang) : '';
-      const liveRow = scoreById.get(row.id);
-      const liveRank = rankById.get(row.id) || 0;
-      const { psychubes, resonanceCodes } = extractRecordBuilds(liveRow || extraBuildsById.get(row.id) || row);
-      const carryDisplay = displayCarryNames(row.carry, lang);
-      const teamDisplay = (row.team || []).map((n) => displayCharacterName(n, lang));
-      const pid = `mane-daily-${row.id}`;
-
-      posterIndex.set(pid, {
-        mode: 'mane',
-        recordId: row.id,
-        dailyDate: selectedDate,
-        section,
-        mapId: row.map_id,
-        division: row.division,
-        rank: liveRank,
-        title: bossTitle,
-        bossEn: bossSub,
-        bossThumb: bossAsset.thumb,
-        subtitle: `${localizeSection(section, lang)} · ${localizeDivision(row.division, lang)}`,
-        player: row.display_name,
-        carry: carryDisplay,
-        rawCarry: row.carry,
-        team: row.team,
-        displayTeam: teamDisplay,
-        psychubes,
-        resonanceCodes,
-        score: row.score,
-        date: beijingTime(row.approved_at),
-        related_url: row.related_url
-      });
-
-      const colTime = L('Time', '时间', lang);
-      const colBoss = t('fieldBoss', {}, lang);
-      const colDiv = t('fieldDivision', {}, lang);
-      const colPlayer = t('colInvestigator', {}, lang);
-      const colLineup = t('colLineup', {}, lang);
-      const colScore = t('scoreLabel', {}, lang);
-      const colAction = L('Actions', '操作', lang);
-
-      const carrySet = new Set(splitCarries(row.carry).map(canonicalCharacterKey));
-      const miniSlots = parseLineupSlots(row.team, row.carry);
-      const miniLineupHtml = miniSlots.some((s) => s.type === 'char' && s.char?.portrait)
-        ? `<div class="daily-mini-lineup" style="margin-top:4px">${miniSlots.slice(0, 4).map((s) => {
-            if (s.type === 'char' && s.char?.portrait) {
-              const cName = displayCharacterName(s.char.name, lang);
-              const isCarry = carrySet.has(s.char ? `char:${s.char.id}` : canonicalCharacterKey(s.raw));
-              return `<span class="daily-mini-card${isCarry ? ' is-carry' : ''}" data-open-char="${esc(s.char.name)}" role="button" tabindex="0" style="cursor:pointer" title="${esc(cName)}"><img src="${esc(s.char.portrait)}" alt="${esc(cName)}" loading="lazy" decoding="async" /></span>`;
-            }
-            return '';
-          }).join('')}</div>`
-        : '';
-
-      return `<tr>
-        <td class="cell-daily-time" data-label="${esc(colTime)}">${esc(formatApprovedTime(row.approved_at, lang))}</td>
-        <td class="cell-daily-map" data-label="${esc(colBoss)}">${esc(bossTitle)}</td>
-        <td class="cell-daily-div" data-label="${esc(colDiv)}">${esc(localizeDivisionShort(row.division, lang))}</td>
-        <td class="cell-daily-player" data-label="${esc(colPlayer)}"><span class="player-name is-clickable is-player-name" data-open-player="${esc(row.display_name)}" role="button" tabindex="0">${esc(row.display_name)}</span> ${localRecordBadgeHtml(row, lang)}</td>
-        <td class="cell-daily-lineup" data-label="${esc(colLineup)}"><div class="carry-line daily-carry-line"><span class="carry-label">${esc(t('mainDpsLabel', {}, lang))}</span><strong>${esc(carryDisplay)}</strong></div><div class="daily-team-text">${esc(teamDisplay.join(teamJoiner))} ${safeLinkHtml(row.related_url, t('relatedLink', {}, lang))}</div>${miniLineupHtml}</td>
-        <td class="num-col cell-daily-score" data-label="${esc(colScore)}"><span class="score-value">${formatScore(row.score, lang)}</span></td>
-        <td class="cell-daily-actions" data-label="${esc(colAction)}"><span class="daily-actions-wrap"><button type="button" class="card-trigger daily-action-btn" data-poster="${esc(pid)}">${esc(t('viewCardBtn', {}, lang))}</button>${liveRow ? `<button type="button" class="text-link-btn" data-jump-mane-record="${esc(row.id)}" data-jump-section="${esc(section)}" data-jump-map="${esc(row.map_id)}" data-jump-div="${esc(row.division)}">${esc(t('dailyJumpBtn', {}, lang))}</button>` : ''}</span></td>
-      </tr>`;
-    }).join('');
-
-    host.innerHTML = `<p class="board-foot">${esc(t('dailyCountFoot', { n: rows.length, date: selectedDate }, lang))}</p>
-      <div class="table-scroll"><table class="archive-table table-mane-daily">
-        <thead><tr><th>${esc(L('Time', '时间', lang))}</th><th>${esc(t('fieldBoss', {}, lang))}</th><th>${esc(t('fieldDivision', {}, lang))}</th><th>${esc(t('colInvestigator', {}, lang))}</th><th>${esc(t('mainDpsLabel', {}, lang))} / ${esc(t('colLineup', {}, lang))}</th><th class="num-col">${esc(t('scoreLabel', {}, lang))}</th><th style="text-align:right">${esc(L('Actions', '操作', lang))}</th></tr></thead>
-        <tbody>${rowsHtml}</tbody>
-      </table></div>`;
-  } catch {
-    if (host.isConnected && seq === maneDailyLoadSeq) {
-      host.textContent = L('Unable to load daily scores right now. Click Refresh to try again.', '成绩暂时无法读取，请点击刷新。', lang);
-    }
-  }
-}
-
-function renderManeWorkspace() {
-  const lang = getLang();
-  if (state.manePage === 'daily') return renderManeDaily();
-
-  const totals = state.manePage === 'totals';
-  const section = totals ? state.maneTotalSection : state.maneSection;
-  const newMaps = totals ? currentTotalMaps() : activeManeMaps('new');
-  const rerunMaps = activeManeMaps('rerun');
-  const maps = activeManeMaps(state.maneSection);
-  if (state.maneMaps.length && !maps.some((m) => m.id === state.maneMapId)) state.maneMapId = maps[0]?.id || '';
-
-  const sectionBar = `
-    <div class="section-bar">
-      <div class="section-tabs" role="group" aria-label="${esc(t('sectionLabel', {}, lang))}">
-        <button type="button" class="section-tab-btn ${section === 'new' ? 'active' : ''}" data-mane-section="new">
-          <span>${esc(totals ? t('currentThree', {}, lang) : localizeSection('new', lang))}</span>
-          <span class="tab-count">${totals ? 3 : newMaps.length}</span>
-        </button>
-        <button type="button" class="section-tab-btn ${section === 'rerun' ? 'active' : ''}" data-mane-section="rerun">
-          <span>${esc(localizeSection('rerun', lang))}</span>
-          <span class="tab-count">${rerunMaps.length}</span>
-        </button>
-      </div>
-      <button type="button" class="ghost-btn icon-btn section-refresh-btn" data-action="refresh" title="${esc(t('btnRefresh', {}, lang))}" aria-label="${esc(t('btnRefresh', {}, lang))}"><img class="uttu-micro-icon" src="./assets/uttu/btn_reset.webp" alt="" aria-hidden="true" /><span class="btn-label">${esc(t('btnRefresh', {}, lang))}</span></button>
-    </div>`;
-
-  if (state.manePage === 'rules') return renderManeRules();
-  if (state.manePage === 'players') return renderManePlayers();
-  if (totals) return sectionBar + renderManeTotals(section === 'new' ? newMaps : rerunMaps);
-
-  const map = maps.find((m) => m.id === state.maneMapId);
-  const bossAsset = resolveBossAsset(map?.name || '', state.maneSection);
-  const bossMech = resolveManeBossMechanics(map?.name || '', lang);
-  const bossTitle = map ? displayBossName(map.name, lang) : t('navScores', {}, lang);
-  const bossSub = map ? displayBossSubtitle(map.name, state.maneSection, lang) : '';
-  const bossTags = map ? displayBossTags(map.name, lang) : [];
-  const bossWikiUrl = map ? resolveBossWikiUrl(map.name, state.maneSection, lang) : '';
-  const isWideCutout = bossAsset.hero && bossAsset.hero !== bossAsset.thumb;
-
-  const mapCounts = new Map();
-  const mapPeaks = new Map();
-  for (const r of state.maneScores) {
-    if (r.division === state.maneDivision) {
-      mapCounts.set(r.map_id, (mapCounts.get(r.map_id) || 0) + 1);
-      const curBest = mapPeaks.get(r.map_id);
-      if (!curBest || compareManeScore(r, curBest) < 0) mapPeaks.set(r.map_id, r);
-    }
-  }
-
-  const zeroCount = state.maneScores.filter((r) => r.map_id === state.maneMapId && r.division === 'zero').length;
-  const maxCount = state.maneScores.filter((r) => r.map_id === state.maneMapId && r.division === 'max').length;
-
-  const ranked = state.maneScores
-    .filter((r) => r.map_id === state.maneMapId && r.division === state.maneDivision)
-    .sort(compareManeScore);
-  const boardPeak = ranked[0] || null;
-
-  const charEntries = collectBoardCharacters(ranked, state.maneRoleMode, (r) => r.carry, lang);
-  const charLabelByKey = new Map(charEntries.map(([k, info]) => [k, info.label]));
-  if (state.maneCarry && !charLabelByKey.has(state.maneCarry)) state.maneCarry = '';
-
-  const q = normKey(state.maneQuery);
-  const hasFilter = Boolean(state.maneCarry || state.maneAfflatus || q);
-  const filteredRows = ranked
-    .map((record, idx) => ({ record, rank: idx + 1 }))
-    .filter(({ record }) => {
-      const targetNames = state.maneRoleMode === 'member'
-        ? extractLineupCharacterNames(record.team, record.carry)
-        : splitCarries(record.carry);
-      if (state.maneCarry && !targetNames.some((n) => canonicalCharacterKey(n) === state.maneCarry)) {
-        return false;
-      }
-      if (state.maneAfflatus && !targetNames.some((n) => matchesAfflatus(n, state.maneAfflatus))) {
-        return false;
-      }
-      if (!q) return true;
-      return (
-        normKey(record.display_name).includes(q) ||
-        splitCarries(record.carry).some((c) => characterMatchesQuery(c, q)) ||
-        (record.team || []).some((m) => characterMatchesQuery(m, q))
-      );
-    });
-
-  const rowsHtml = filteredRows.map(({ record, rank }) => {
-    const pid = `mane-${record.id}`;
-    const carryDisplay = displayCarryNames(record.carry, lang);
-    const teamDisplay = (record.team || []).map((n) => displayCharacterName(n, lang));
-    const { psychubes, resonanceCodes } = extractRecordBuilds(record);
-
-    posterIndex.set(pid, {
-      mode: 'mane',
-      recordId: record.id,
-      section: state.maneSection,
-      mapId: map?.id || state.maneMapId,
-      division: state.maneDivision,
-      rank,
-      title: bossTitle,
-      bossEn: bossSub,
-      bossThumb: bossAsset.thumb,
-      subtitle: `${localizeSection(state.maneSection, lang)} · ${localizeDivision(state.maneDivision, lang)}`,
-      player: record.display_name,
-      carry: carryDisplay,
-      rawCarry: record.carry,
-      team: record.team,
-      displayTeam: teamDisplay,
-      psychubes,
-      resonanceCodes,
-      score: record.score,
-      date: formatDateTime(record.created_at, lang),
-      related_url: record.related_url
-    });
-
-    const tierClass = rank <= 3 ? `top-${rank} is-podium` : 'is-regular';
-    const highlightClass = state.highlightRecordId === pid ? 'is-highlighted' : '';
-    const localTag = localRecordBadgeHtml(record, lang);
-
-    return `
-      <article class="rank-row ${tierClass} ${highlightClass}" data-record-row="${esc(pid)}">
-        <div>${renderRankBadge(rank, lang)}</div>
-        <div class="player-cell">
-          <span class="player-name is-clickable is-player-name" data-open-player="${esc(record.display_name)}" role="button" tabindex="0">${esc(record.display_name)}</span>
-          <div class="player-meta">
-            <span title="${esc(formatDateTime(record.created_at, lang))}">${esc(formatMonthDayTime(record.created_at, lang))}</span>
-            ${safeLinkHtml(record.related_url, t('videoGuideLink', {}, lang))}
-            ${localTag}
-          </div>
-        </div>
-        <div class="lineup-cell">
-          <div class="carry-line">
-            <span class="carry-label">${esc(t('mainDpsLabel', {}, lang))}</span>
-            <span>${esc(carryDisplay)}</span>
-          </div>
-          ${renderFormationHtml(record.team, record.carry, psychubes, lang)}
-        </div>
-        ${renderRowIntelColumnHtml({
-          mode: 'mane',
-          record,
-          rank,
-          pid,
-          psychubes,
-          resonanceCodes,
-          boardPeak,
-          mapName: map?.name || '',
-          stageFastest: null,
-          lang
-        })}
-        <div class="result-cell">
-          <div class="peak-score-ticket">
-            <div class="peak-score-text">
-              <span class="peak-label">${esc(t('scoreLabel', {}, lang))}</span>
-              <span class="score-value">${formatScore(record.score, lang)}</span>
-            </div>
-            ${renderGradeStamp(record.score, lang)}
-          </div>
-          <div class="row-actions">
-            <button type="button" class="card-trigger" data-poster="${esc(pid)}">${esc(t('viewCardBtn', {}, lang))}</button>
-          </div>
-        </div>
-      </article>`;
-  }).join('');
-
-  const boardCountText = hasFilter
-    ? `${filteredRows.length} / ${ranked.length}`
-    : `${localizeDivisionShort(state.maneDivision, lang)} · ${formatEntries(ranked.length, lang)}`;
-
-  const weaknessLabel = state.maneSection === 'new' ? t('weaknessLabel', {}, lang) : t('favoredLabel', {}, lang);
-  const weaknessHtml = (bossAsset.weakness || []).length
-    ? `<span class="glance-weakness"><span class="glance-label">${esc(weaknessLabel)}</span>${bossAsset.weakness.map((k) => {
-        const meta = AFFLATUS_META[k];
-        return meta ? `<span class="glance-aff-chip"><img src="${esc(meta.icon)}" alt="" aria-hidden="true" />${esc(localizeAfflatus(k, lang))}</span>` : '';
-      }).join('')}</span>`
-    : '';
-
-  const thresholdProg = map ? getBossThresholdProgress(map.name, boardPeak?.score || 0, lang) : null;
-  const thresholdSteps = thresholdProg?.thresholds?.length ? thresholdProg.thresholds : [];
-  const selectedAppIdx = (state.maneSelectedAppraisal >= 0 && state.maneSelectedAppraisal < thresholdSteps.length)
-    ? state.maneSelectedAppraisal
-    : -1;
-  const selectedAppStep = selectedAppIdx >= 0 ? thresholdSteps[selectedAppIdx] : null;
-
-  const appraisalStripHtml = thresholdSteps.length
-    ? `<div class="boss-appraisal-strip" title="${esc(t('appraisalClickHint', {}, lang))}">
-         <div class="appraisal-rail">
-           ${thresholdSteps.map((step, i) => `
-             <button type="button" class="appraisal-step ${step.reached ? 'is-cleared' : ''} ${selectedAppIdx === i ? 'is-selected' : ''}" data-select-appraisal="${i}" aria-pressed="${selectedAppIdx === i}" title="${esc(step.scoreLabel)} · ${esc(t('appraisalClickHint', {}, lang))}">
-               <span class="appraisal-roman">${esc(step.roman || toRoman(i + 1))}</span>
-               <span class="appraisal-val">${esc(step.scoreLabel)}</span>
-             </button>`).join('')}
-         </div>
-       </div>
-       ${selectedAppStep ? `
-         <div class="appraisal-callout" role="region" aria-label="${esc(t('appraisalActiveLabel', {}, lang))}">
-           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
-             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-               <strong>${esc(t('rowAppraisalStage', { roman: selectedAppStep.roman || toRoman(selectedAppIdx + 1) }, lang))} · ${esc(selectedAppStep.scoreLabel)}</strong>
-               ${selectedAppStep.reached ? `<span class="dossier-pill" style="border-color:rgba(130,196,136,0.52);color:#b5ebb9;background:rgba(84,152,92,0.2)">✓ ${esc(t('appraisalClearedBadge', {}, lang))}</span>` : ''}
-             </div>
-             <button type="button" class="text-link-btn" data-action="toggle-mane-mech">${esc(state.maneMechOpen ? t('btnCollapseMech', {}, lang) : t('btnExpandMech', {}, lang))}</button>
-           </div>
-           <p>${highlightMechText(selectedAppStep.desc, lang)}</p>
-         </div>` : ''}`
-    : '';
-
-  const mapAllDivRecords = state.maneScores.filter((r) => r.map_id === state.maneMapId);
-  const canResetFilter = Boolean(hasFilter || state.maneRoleMode !== 'carry');
-  const activeFilterCount = (state.maneCarry ? 1 : 0) + (state.maneAfflatus ? 1 : 0) + (q ? 1 : 0) + (state.maneRoleMode === 'member' ? 1 : 0);
-
-  return `
-    ${sectionBar}
-    <div class="board-grid">
-      <aside class="sidebar-panel ${state.mobileFilterOpen ? 'is-filter-open' : ''}" aria-label="${esc(t('headingLineupFilter', {}, lang))}">
-        <div class="sidebar-dossier-block">
-          ${igHeading(t('headingSurvey', {}, lang), t('headingSurveyEn', {}, lang), localizeDivisionShort(state.maneDivision, lang))}
-          <div class="dossier-list" role="listbox" aria-label="${esc(t('headingSurvey', {}, lang))}">
-            ${maps.map((m, idx) => {
-              const cnt = mapCounts.get(m.id) || 0;
-              const peakRow = mapPeaks.get(m.id);
-              const mOpen = isMapOpen(m);
-              const mArt = resolveBossAsset(m.name, state.maneSection);
-              const mTitle = displayBossName(m.name, lang);
-              const verTag = m.edition ? `v${m.edition}` : (mArt.version ? `v${mArt.version}` : '');
-              const affIconsHtml = (mArt.weakness || []).length
-                ? `<span class="dossier-aff-icons">${mArt.weakness.map((k) => {
-                    const meta = AFFLATUS_META[k];
-                    return meta?.icon ? `<img src="${esc(meta.icon)}" alt="${esc(localizeAfflatus(k, lang))}" loading="lazy" decoding="async" />` : '';
-                  }).join('')}</span>`
-                : '';
-              const subText = m.opens_at
-                ? `${state.maneSection === 'new' && verTag ? `${verTag} · ` : ''}${t('opensAt', { time: formatMonthDay(m.opens_at, lang) }, lang)}`
-                : (verTag || localizeSection('rerun', lang));
-              return `
-                <button type="button" class="dossier-item ${m.id === state.maneMapId ? 'active' : ''} ${!mOpen ? 'is-upcoming' : ''} ${mArt.thumb ? 'has-boss-bg' : ''}" data-mane-map="${esc(m.id)}" title="${esc(mTitle)} (${esc(mOpen ? formatEntries(cnt, lang) : L('Opening Soon', '待开放', lang))})">
-                  ${mArt.thumb ? `<span class="dossier-boss-art" style="background-image:url('${esc(mArt.thumb)}');background-position:${esc(mArt.pos)}" aria-hidden="true"></span>` : ''}
-                  <span class="survey-num-box" aria-hidden="true">${idx + 1}</span>
-                  <span class="dossier-main">
-                    <span class="dossier-name">${esc(mTitle)}</span>
-                    <span class="dossier-meta-line">
-                      ${affIconsHtml}
-                      <span class="dossier-sub">${esc(subText)}</span>
-                    </span>
-                  </span>
-                  <span class="dossier-right-col">
-                    ${mOpen && peakRow ? `<span class="dossier-peak-preview">${esc(formatCompactScore(peakRow.score, lang))}</span>` : ''}
-                    <span class="dossier-badge">${esc(mOpen ? formatEntries(cnt, lang) : L('Soon', '待开放', lang))}</span>
-                  </span>
-                </button>`;
-            }).join('') || `<p class="sidebar-note">${esc(t('emptyTitleLoading', {}, lang))}</p>`}
-          </div>
-        </div>
-
-        <div class="sidebar-portrayal-block">
-          ${igHeading(t('headingPortrayal', {}, lang), t('headingPortrayalEn', {}, lang))}
-          <div class="portrayal-control-row">
-            <div class="segmented-toggle">
-              <button type="button" class="seg-btn ${state.maneDivision === 'zero' ? 'active' : ''}" data-mane-div="zero">
-                <span>${esc(localizeDivision('zero', lang))}</span><small>${esc(formatEntries(zeroCount, lang))}</small>
-              </button>
-              <button type="button" class="seg-btn ${state.maneDivision === 'max' ? 'active' : ''}" data-mane-div="max">
-                <span>${esc(localizeDivision('max', lang))}</span><small>${esc(formatEntries(maxCount, lang))}</small>
-              </button>
-            </div>
-            <button type="button" class="mobile-filter-toggle ${state.mobileFilterOpen ? 'open' : ''} ${activeFilterCount ? 'has-active' : ''}" data-action="toggle-mobile-filter" aria-expanded="${state.mobileFilterOpen}">
-              <img class="uttu-micro-icon" src="./assets/uttu/btn_search.webp" alt="" aria-hidden="true" />
-              <span>${esc(t('mobileFilterBtn', {}, lang))}${activeFilterCount ? ` (${activeFilterCount})` : ''}</span>
-              <span class="filter-caret" aria-hidden="true">${state.mobileFilterOpen ? '▴' : '▾'}</span>
-            </button>
-          </div>
-        </div>
-
-        <div class="lineup-filter-box">
-          <div class="ig-heading">
-            <span class="ig-heading-left">
-              <span class="ig-tri" aria-hidden="true">▶</span>
-              <span class="ig-cn">${esc(t('headingLineupFilter', {}, lang))}</span>
-              <span class="ig-bar" aria-hidden="true"></span>
-              <span class="ig-en">${esc(t('headingLineupFilterEn', {}, lang))}</span>
-            </span>
-            <button type="button" class="filter-reset-btn" data-action="reset-mane-filter" ${canResetFilter ? '' : 'disabled'} title="${esc(t('clearFilter', {}, lang))}">
-              <img src="./assets/uttu/btn_reset.webp" alt="" aria-hidden="true" />
-              <span>${esc(t('resetFilter', {}, lang))}</span>
-            </button>
-          </div>
-
-          <div class="role-mode-toggle" role="group" aria-label="${esc(t('headingLineupFilter', {}, lang))}">
-            <button type="button" class="role-pill ${state.maneRoleMode === 'carry' ? 'active' : ''}" data-mane-role="carry">${esc(t('roleCarryOnly', {}, lang))}</button>
-            <button type="button" class="role-pill ${state.maneRoleMode === 'member' ? 'active' : ''}" data-mane-role="member">${esc(t('roleAnyMember', {}, lang))}</button>
-          </div>
-
-          <div class="field" style="margin-bottom:8px">
-            <select id="maneCarrySelect" class="filter-select" aria-label="${esc(state.maneRoleMode === 'carry' ? t('allCarriesOption', {}, lang) : t('allMembersOption', {}, lang))}">
-              <option value="">${esc(state.maneRoleMode === 'carry' ? `${t('allCarriesOption', {}, lang)} (${charEntries.length})` : `${t('allMembersOption', {}, lang)} (${charEntries.length})`)}</option>
-              ${optionsHtml(charEntries.map(([k, info]) => [k, `${info.label} (${info.count})`]), state.maneCarry)}
-            </select>
-          </div>
-
-          ${renderAfflatusFilterHtml(state.maneAfflatus, 'data-mane-aff', lang)}
-
-          <div class="search-input-wrap">
-            <img class="search-input-icon" src="./assets/uttu/btn_search.webp" alt="" aria-hidden="true" />
-            <input id="maneSearchInput" class="filter-input has-icon" type="search" placeholder="${esc(t('searchPlaceholderMane', {}, lang))}" value="${esc(state.maneQuery)}" aria-label="${esc(t('searchPlaceholderMane', {}, lang))}" />
-          </div>
-        </div>
-
-        ${renderSidebarMetaWidget(ranked, (r) => r.carry, state.maneCarry, 'mane', lang)}
-
-        <div class="sidebar-note">
-          ${esc(state.maneSection === 'rerun' ? t('sidebarNoteRerun', {}, lang) : t('sidebarNoteMane', {}, lang))}
-        </div>
-      </aside>
-
-      <section class="board-panel" aria-label="${esc(t('maneTitle', {}, lang))}">
-        <div class="board-header ${bossAsset.thumb ? 'has-boss-art' : ''}">
-          <span class="boss-stamp-edge" aria-hidden="true"></span>
-          ${bossAsset.thumb ? `<div class="boss-header-backdrop" style="background-image:url('${esc(bossAsset.thumb)}');background-position:${esc(bossAsset.pos)}" aria-hidden="true"></div>` : ''}
-          <span class="boss-wanted-wm" aria-hidden="true">WANTED</span>
-          ${isWideCutout ? `<img class="boss-header-cutout" src="${esc(bossAsset.hero)}" alt="" aria-hidden="true" loading="eager" fetchpriority="high" decoding="async" />` : ''}
-          <div class="boss-header-scrim" aria-hidden="true"></div>
-          <div class="board-title-stack">
-            <div class="boss-tips-row">
-              <span class="boss-tips-label">${esc(t('tipsLabel', {}, lang))}</span>
-              ${weaknessHtml}
-              ${bossTags.map((tag) => `<span class="tip-paper-tag">${esc(tag)}</span>`).join('')}
-            </div>
-            <div class="boss-headline-wrap">
-              <h2>${esc(bossTitle)}</h2>
-              ${bossSub ? `<span class="boss-en-sub">${esc(bossSub)}</span>` : ''}
-            </div>
-            <div class="boss-quick-glance">
-              <span class="glance-meta">${esc([
-                state.maneSection === 'new' && map?.edition ? `v${map.edition}` : '',
-                bossMech?.turns ? formatRounds(bossMech.turns, lang) : '',
-                map?.opens_at ? t('opensAt', { time: formatMonthDay(map.opens_at, lang) }, lang) : ''
-              ].filter(Boolean).join(' · '))}</span>
-              ${bossMech ? `<button type="button" class="mech-toggle-btn ${state.maneMechOpen ? 'active' : ''}" data-action="toggle-mane-mech" aria-expanded="${state.maneMechOpen}">${esc(state.maneMechOpen ? t('btnCollapseMech', {}, lang) : t('btnExpandMech', {}, lang))}</button>` : ''}
-              ${bossWikiUrl ? `<a class="text-link-btn" href="${esc(bossWikiUrl)}" target="_blank" rel="noopener noreferrer">${esc(t('bossWikiLink', {}, lang))}</a>` : ''}
-              ${state.maneCarry ? `<span class="glance-active-chip">${esc(state.maneRoleMode === 'carry' ? t('mainDpsLabel', {}, lang) : t('roleAnyMember', {}, lang))}: ${esc(charLabelByKey.get(state.maneCarry) || '')}</span>` : ''}
-              ${state.maneAfflatus ? `<span class="glance-active-chip">${esc(localizeAfflatus(state.maneAfflatus, lang))}</span>` : ''}
-              ${hasFilter ? `<button type="button" class="glance-clear-btn" data-action="reset-mane-filter">✕ ${esc(t('clearFilter', {}, lang))}</button>` : ''}
-            </div>
-            ${appraisalStripHtml}
-          </div>
-          <div class="boss-peak-widget">
-            <div class="boss-peak-eyebrow">
-              <span>${esc(t('bossPeakLabel', {}, lang))}</span>
-              <span class="boss-peak-count">${esc(boardCountText)}</span>
-            </div>
-            ${boardPeak
-              ? `<div class="peak-score-ticket">
-                   <div class="peak-score-text">
-                     <span class="peak-label is-player-name">${esc(boardPeak.display_name)}</span>
-                     <span class="score-value">${formatScore(boardPeak.score, lang)}</span>
-                   </div>
-                   ${renderGradeStamp(boardPeak.score, lang)}
-                 </div>`
-              : `<div class="peak-score-ticket"><div class="peak-score-text"><span class="peak-label">${esc(t('emptyTitleEmpty', {}, lang))}</span><span class="score-value">—</span></div></div>`
-            }
-            <div class="boss-peak-actions">
-              ${state.connected && isMapOpen(map) ? `<button type="button" class="paper-btn boss-submit-btn" data-action="open-submit">${esc(t('submitThisBoss', {}, lang))}</button>` : ''}
-            </div>
-          </div>
-        </div>
-
-        ${renderManeBossMechanicsDrawer(bossMech, lang)}
-
-        ${renderBoardIntelBar('mane', ranked, mapAllDivRecords, lang)}
-
-        ${filteredRows.length
-          ? `<div class="rank-list">
-               <div class="rank-list-head">
-                 <span>${esc(t('colRank', {}, lang))}</span><span>${esc(t('colInvestigator', {}, lang))}</span><span>${esc(t('colLineup', {}, lang))}</span><span>${esc(t('colTactical', {}, lang))}</span><span class="col-right">${esc(t('colScoreGrade', {}, lang))}</span>
-               </div>
-               ${rowsHtml}
-             </div>`
-          : `<div class="empty-state">
-               <span class="empty-glyph">✦</span>
-               <h3>${esc(state.loading ? t('emptyTitleLoading', {}, lang) : (ranked.length ? t('emptyTitleFiltered', {}, lang) : (map && !isMapOpen(map) ? L('Opening Soon', '暂未开放', lang) : t('emptyTitleEmpty', {}, lang))))}</h3>
-               <p>${esc(state.loading ? t('statusSyncing', {}, lang) : (ranked.length ? t('emptyDescFiltered', {}, lang) : (map && !isMapOpen(map) ? L(`Scheduled to open on ${formatDateTime(map.opens_at, lang)}. Submissions will unlock automatically.`, `预计于 ${formatDateTime(map.opens_at, lang)} 开放，届时将自动开启投稿。`, lang) : t('emptyDescMane', {}, lang))))}</p>
-               ${ranked.length ? `<button type="button" class="outline-btn" data-action="reset-mane-filter">${esc(t('clearFilter', {}, lang))}</button>` : (state.connected && isMapOpen(map) ? `<button type="button" class="copper-btn" data-action="open-submit">${esc(t('emptyActionSubmit', {}, lang))}</button>` : '')}
-             </div>`
-        }
-        <div class="board-foot">
-          <span>${esc(t('boardFootMane', {}, lang))}</span>
-        </div>
-      </section>
-    </div>`;
-}
-
-function renderManeTotals(sectionMaps) {
-  const lang = getLang();
-  const current = state.maneTotalSection === 'new';
-  const totalMapsCount = sectionMaps.length;
-  if (current && !totalMapsCount) {
-    const loading = !state.maneTotalsFailed && (state.loading || inflightSlices.has('maneCore') ||
-      inflightSlices.has('maneTotals') || (!loadedSlices.maneTotals && state.dataSource === 'live'));
-    const message = loading ? t('emptyTitleLoading', {}, lang)
-      : L('Could not load the current three bosses. Please refresh.', '本期三图加载失败，请刷新重试。', lang);
-    return `<div class="empty-state" role="status"><h3>${esc(message)}</h3></div>`;
-  }
-  const rows = rankManeCarryTotals(state.maneTotals, current ? null : 'rerun', null,
-    state.maneDivision, sectionMaps.map((m) => m.id), lang);
-  const teamJoiner = isEn(lang) ? ', ' : '、';
-  const offlineExportBtn = (isOfflineSandboxMode() && state.dataSource === 'offline')
-    ? `<button type="button" class="paper-btn btn-export-offline" data-action="export-offline-excel">${esc(t('btnExportExcel', {}, lang))}</button>`
-    : '';
-
-  const maxTotalNum = rows.length ? Math.max(1, Number(rows[0].total || 1n)) : 1;
-
-  return `
-    <div class="board-panel">
-      <div class="board-header">
-        <div class="board-title-stack">
-          <div class="board-survey-tag"><span>${esc(t('totalsEyebrow', {}, lang))}</span></div>
-          <div class="boss-headline-wrap">
-            <h2>${esc(t('totalsTitle', {}, lang))}</h2>
-            <span class="boss-en-sub">${esc(maneSectionTitle(lang))}</span>
-          </div>
-          <div class="paper-tag-row">
-            <span class="paper-tag">${esc(localizeDivision(state.maneDivision, lang))}</span>
-            <span class="paper-tag dark">${esc(formatBossCount(totalMapsCount, lang))}</span>
-          </div>
-        </div>
-        <div class="board-header-right">
-          ${offlineExportBtn}
-          <div class="segmented-toggle" style="min-width:210px">
-            <button type="button" class="seg-btn ${state.maneDivision === 'zero' ? 'active' : ''}" data-mane-div="zero"><span>${esc(localizeDivision('zero', lang))}</span></button>
-            <button type="button" class="seg-btn ${state.maneDivision === 'max' ? 'active' : ''}" data-mane-div="max"><span>${esc(localizeDivision('max', lang))}</span></button>
-          </div>
-        </div>
-      </div>
-
-      <div class="totals-methodology">
-        ${current ? `<strong style="font-size:14px">${sectionMaps.map((m) => esc(displayBossName(m.name, lang))).join(' ＋ ')}</strong>` : ''}
-        <div class="method-item">${esc(t(current ? 'totalsMethodCurrent' : 'totalsMethodScope', {}, lang))}</div>
-        <div class="method-item">${esc(t('totalsMethodZero', {}, lang))}</div>
-        <div class="method-item">${esc(t('totalsMethodMerge', {}, lang))}</div>
-      </div>
-
-      ${rows.length
-        ? `<div class="table-scroll">
-            <table class="archive-table table-mane-totals">
-              <thead><tr><th style="width:76px">${esc(t('colRank', {}, lang))}</th><th>${esc(t('mainDpsLabel', {}, lang))}</th><th>${esc(L('Per-Boss Best Breakdown', '各图最高分明细', lang))}</th><th class="num-col">${esc(L('Total Score', '调查总分', lang))}</th></tr></thead>
-              <tbody>
-                ${rows.map((row, idx) => {
-                  const barPct = Math.min(100, Math.max(4, Math.round((Number(row.total || 0n) / maxTotalNum) * 100)));
-                  return `
-                    <tr>
-                      <td class="cell-rank">${renderRankBadge(idx + 1, lang)}</td>
-                      <td class="cell-entity">
-                        <div style="display:flex;align-items:center;gap:6px">
-                          <span data-open-char="${esc(row.carry_cn || row.carry_name)}" role="button" tabindex="0" style="cursor:pointer;display:inline-flex" title="${esc(row.carry_name)}">${renderCarryAvatarHtml(row.carry_cn || row.carry_name, lang)}</span>
-                          <button type="button" class="entity-jump-btn" data-jump-mane-carry="${esc(row.carry_key)}" data-jump-carry-name="${esc(row.carry_name)}" data-jump-map="${esc(row.map_scores?.[0]?.map_id || '')}" title="${esc(row.carry_name)}">
-                            <span style="min-width:0">
-                              <strong style="font-family:var(--font-serif);font-size:15px">${esc(row.carry_name)}</strong>
-                            </span>
-                            <span class="entity-jump-arrow" aria-hidden="true">↗</span>
-                          </button>
-                        </div>
-                      </td>
-                      <td class="cell-detail">
-                        <details class="map-breakdown">
-                          <summary>${esc(t('totalsBreakdownSummary', { count: row.map_count }, lang))}${totalMapsCount ? ` / ${totalMapsCount}` : ''}</summary>
-                          <ul>
-                            ${(row.map_scores || []).map((m) => {
-                              const bArt = resolveBossAsset(m.name, sectionMaps.find((map) => map.id === m.map_id)?.section);
-                              return `
-                              <li>
-                                ${bArt?.thumb ? `<img class="breakdown-boss-thumb" src="${esc(bArt.thumb)}" alt="" aria-hidden="true" loading="lazy" decoding="async" />` : ''}
-                                <strong>${esc(displayBossName(m.name, lang))}</strong> · <span style="display:inline;color:var(--copper-bright)">${formatScore(m.score, lang)}</span>
-                                <button type="button" class="text-link-btn" style="margin-left:8px" data-jump-mane-carry="${esc(row.carry_key)}" data-jump-carry-name="${esc(row.carry_name)}" data-jump-map="${esc(m.map_id)}">${esc(t('totalsWatchMap', {}, lang))}</button>
-                                <span>${esc(t('colInvestigator', {}, lang))}: <em class="is-player-name" style="font-style:normal">${esc(m.player)}</em> · ${esc((m.team || []).map((n) => displayCharacterName(n, lang)).join(teamJoiner))}</span>
-                              </li>`;
-                            }).join('')}
-                          </ul>
-                        </details>
-                      </td>
-                      <td class="num-col cell-primary" data-label="${esc(L('Total Score', '调查总分', lang))}">
-                        <span class="score-value">${formatScore(row.total, lang)}</span>
-                        <div class="totals-bar-track"><div class="totals-bar-fill" style="width:${barPct}%"></div></div>
-                      </td>
-                    </tr>`;
-                }).join('')}
-              </tbody>
-            </table>
-          </div>`
-        : `<div class="empty-state"><span class="empty-glyph">✦</span><h3>${esc(inflightSlices.has('maneTotals') || state.loading ? t('emptyTitleLoading', {}, lang) : t('totalsEmpty', {}, lang))}</h3></div>`
-      }
-      <div class="board-foot">
-        <span>${esc(localizeDivision(state.maneDivision, lang))} · ${esc(formatEntries(rows.length, lang))}</span>
-      </div>
-    </div>`;
-}
-
-function renderManePlayers() {
-  const lang = getLang();
-  const locale = isEn(lang) ? 'en' : 'zh-CN';
-  const scopes = {
-    all: t('playersScopeAll', {}, lang),
-    new: t('playersScopeNew', {}, lang),
-    rerun: t('playersScopeRerun', {}, lang)
-  };
-  const divs = {
-    all: t('playersDivAll', {}, lang),
-    zero: localizeDivision('zero', lang),
-    max: localizeDivision('max', lang)
-  };
-
-  const newMaps = activeManeMaps('new');
-  const rerunMaps = activeManeMaps('rerun');
-  const scopedMaps = state.manePlayerScope === 'new'
-    ? newMaps
-    : state.manePlayerScope === 'rerun'
-      ? rerunMaps
-      : [...newMaps, ...rerunMaps];
-  const mapById = new Map(scopedMaps.map((m) => [m.id, m]));
-
-  const boardGroups = new Map();
-  for (const rec of state.maneScores) {
-    if (!mapById.has(rec.map_id)) continue;
-    if (state.manePlayerDiv !== 'all' && rec.division !== state.manePlayerDiv) continue;
-    const gKey = `${rec.map_id}::${rec.division}`;
-    if (!boardGroups.has(gKey)) boardGroups.set(gKey, []);
-    boardGroups.get(gKey).push(rec);
-  }
-
-  const playersMap = new Map();
-  for (const list of boardGroups.values()) {
-    list.sort(compareManeScore);
-    list.forEach((rec, idx) => {
-      const rank = idx + 1;
-      const pKey = normKey(rec.display_name);
-      if (!pKey) return;
-      let p = playersMap.get(pKey);
-      if (!p) {
-        p = {
-          name: rec.display_name,
-          recordCount: 0,
-          firstCount: 0,
-          podiumCount: 0,
-          bestScore: 0n,
-          bestLabel: '',
-          carryCounts: new Map(),
-          entries: []
-        };
-        playersMap.set(pKey, p);
-      }
-      const map = mapById.get(rec.map_id);
-      const mapLabel = map ? displayBossName(map.name, lang) : t('modeMane', {}, lang);
-      const score = BigInt(rec.score || 0);
-      p.recordCount += 1;
-      if (rank === 1) p.firstCount += 1;
-      if (rank <= 3) p.podiumCount += 1;
-      for (const rawC of splitCarries(rec.carry)) {
-        const ch = resolveCharacter(rawC);
-        if (!ch) continue;
-        const cur = p.carryCounts.get(ch.id);
-        if (cur) cur.count += 1;
-        else p.carryCounts.set(ch.id, { char: ch, count: 1 });
-      }
-      if (score > p.bestScore) {
-        p.bestScore = score;
-        p.bestLabel = `${mapLabel} · ${localizeDivisionShort(rec.division, lang)}`;
-      }
-      p.entries.push({
-        id: rec.id,
-        section: map?.section || 'new',
-        mapId: rec.map_id,
-        mapName: mapLabel,
-        division: rec.division,
-        rank,
-        score,
-        carry: displayCarryNames(rec.carry, lang)
-      });
-    });
-  }
-
-  const rows = [...playersMap.values()]
-    .map((p) => {
-      p.entries.sort((a, b) => (a.rank - b.rank) || (b.score > a.score ? 1 : b.score < a.score ? -1 : 0));
-      p.favChars = [...p.carryCounts.values()].sort((a, b) => b.count - a.count).slice(0, 3);
-      return p;
-    })
-    .sort((a, b) =>
-      (b.recordCount - a.recordCount) ||
-      (b.firstCount - a.firstCount) ||
-      (b.podiumCount - a.podiumCount) ||
-      (b.bestScore > a.bestScore ? 1 : b.bestScore < a.bestScore ? -1 : 0) ||
-      String(a.name).localeCompare(String(b.name), locale)
-    );
-
-  return `
-    <div class="section-bar">
-      <div class="section-tabs" role="group" aria-label="${esc(t('sectionLabel', {}, lang))}">
-        ${Object.entries(scopes).map(([k, lbl]) =>
-          `<button type="button" class="section-tab-btn ${k === state.manePlayerScope ? 'active' : ''}" data-mane-player-scope="${k}">${esc(lbl)}</button>`
-        ).join('')}
-      </div>
-      <div class="section-tabs" role="group" aria-label="${esc(t('fieldDivision', {}, lang))}">
-        ${Object.entries(divs).map(([k, lbl]) =>
-          `<button type="button" class="outline-btn ${k === state.manePlayerDiv ? 'selected' : ''}" data-mane-player-div="${k}">${esc(lbl)}</button>`
-        ).join('')}
-      </div>
-    </div>
-
-    <div class="board-panel">
-      <div class="board-header">
-        <div class="board-title-stack">
-          <div class="boss-headline-wrap">
-            <h2>${esc(t('playersManeTitle', {}, lang))}</h2>
-            <span class="boss-en-sub">Hall of Fame</span>
-          </div>
-          <div class="paper-tag-row">
-            <span class="paper-tag">${esc(scopes[state.manePlayerScope])}</span>
-            <span class="paper-tag dark">${esc(divs[state.manePlayerDiv])}</span>
-          </div>
-        </div>
-        <span class="count-tag">${esc(formatEntries(rows.length, lang))}</span>
-      </div>
-
-      ${rows.length
-        ? `<div class="table-scroll">
-            <table class="archive-table table-mane-players">
-              <thead>
-                <tr>
-                  <th style="width:70px">${esc(t('colRank', {}, lang))}</th>
-                  <th>${esc(L('Timekeeper', '调查员', lang))}</th>
-                  <th>${esc(L('Honors & Active Rankings', '荣誉分布与持榜明细', lang))}</th>
-                  <th class="num-col">${esc(t('playersBestScore', {}, lang))}</th>
-                  <th class="num-col" style="width:128px">${esc(t('playersHoldings', {}, lang))}</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${rows.map((p, idx) => `
-                  <tr>
-                    <td class="cell-rank">${renderRankBadge(idx + 1, lang)}</td>
-                    <td class="cell-entity">
-                      <div style="display:flex;flex-direction:column;gap:4px">
-                        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-                          <span class="player-name is-clickable is-player-name" data-open-player="${esc(p.name)}" role="button" tabindex="0">${esc(p.name)}</span>
-                          <button type="button" class="text-link-btn" data-jump-mane-player="${esc(p.name)}" data-jump-section="${esc(p.entries[0]?.section || 'new')}" data-jump-map="${esc(p.entries[0]?.mapId || '')}" data-jump-div="${esc(p.entries[0]?.division || 'zero')}">${esc(t('totalsWatchMap', {}, lang))}</button>
-                        </div>
-                        ${p.favChars.length ? `
-                          <div class="hof-fav-chars">
-                            ${p.favChars.map(({ char }) => {
-                              const cDisp = displayCharacterName(char.name, lang);
-                              return char.portrait
-                                ? `<img src="${esc(char.portrait)}" alt="${esc(cDisp)}" title="${esc(cDisp)}" data-open-char="${esc(char.name)}" role="button" tabindex="0" style="cursor:pointer" loading="lazy" decoding="async" />`
-                                : '';
-                            }).join('')}
-                          </div>` : ''}
-                      </div>
-                    </td>
-                    <td class="cell-detail">
-                      <div class="honor-badges-row hof-medals">
-                        ${p.firstCount ? `<span class="hof-crown-pill">♛ ${esc(t('hofCrownsLabel', {}, lang))} ×${p.firstCount}</span>` : ''}
-                        ${p.podiumCount ? `<span class="honor-chip bronze">${esc(t('hofPodiumsLabel', {}, lang))} ×${p.podiumCount}</span>` : ''}
-                      </div>
-                      <details class="map-breakdown">
-                        <summary>${esc(t('playersExpandRecords', { n: p.recordCount }, lang))}</summary>
-                        <ul>
-                          ${p.entries.map((e) => `
-                            <li>
-                              <strong>#${e.rank} ${esc(e.mapName)}</strong> (${esc(localizeDivisionShort(e.division, lang))}) ·
-                              <span style="display:inline;color:var(--copper-bright)">${formatScore(e.score, lang)}</span>
-                              <button type="button" class="text-link-btn" style="margin-left:8px" data-jump-mane-record="${esc(e.id)}" data-jump-section="${esc(e.section)}" data-jump-map="${esc(e.mapId)}" data-jump-div="${esc(e.division)}">${esc(t('totalsWatchMap', {}, lang))}</button>
-                              <span>${esc(t('mainDpsLabel', {}, lang))}: ${esc(e.carry)}</span>
-                            </li>`).join('')}
-                        </ul>
-                      </details>
-                    </td>
-                    <td class="num-col cell-secondary" data-label="${esc(t('playersBestScore', {}, lang))}">
-                      <div class="cell-metric-val">
-                        <span class="score-value" style="font-size:15.5px">${formatScore(p.bestScore, lang)}</span>
-                        <div class="cell-metric-sub">${esc(p.bestLabel)}</div>
-                      </div>
-                    </td>
-                    <td class="num-col cell-primary" data-label="${esc(t('playersHoldings', {}, lang))}"><span class="score-value">${p.recordCount}</span></td>
-                  </tr>`).join('')}
-              </tbody>
-            </table>
-          </div>`
-        : `<div class="empty-state"><span class="empty-glyph">♙</span><h3>${esc(t('playersEmpty', {}, lang))}</h3></div>`
-      }
-      <div class="board-foot">
-        <span>${esc(t('playersManeFoot', {}, lang))}</span>
-      </div>
-    </div>`;
-}
-
-function renderManeRules() {
-  const lang = getLang();
-  const items = t('rulesManeItems', {}, lang) || [];
-  return `
-    ${renderGlobalServerNoticeHtml('mane-rules', lang)}
-    <div class="rules-grid">
-      ${items.map(([num, title, desc]) => `
-        <article class="rule-card">
-          <span class="rule-num">${esc(num)}</span>
-          <h3>${esc(title)}</h3>
-          <p>${esc(desc)}</p>
-        </article>`).join('')}
-    </div>`;
 }
 
 /* ==================== Focused Flashback Pages ==================== */
@@ -5069,15 +3457,8 @@ function renderFlashbackWorkspace() {
           ${renderFormationHtml(record.team, record.carry_name, psychubes, lang)}
         </div>
         ${renderRowIntelColumnHtml({
-          mode: 'flashback',
           record,
-          rank,
-          pid,
-          psychubes,
           resonanceCodes,
-          boardPeak: null,
-          mapName: '',
-          stageFastest,
           lang
         })}
         <div class="result-cell">
@@ -5694,7 +4075,6 @@ async function exportPosterPng(item) {
   canvas.width = W;
   canvas.height = H;
   const ctx = canvas.getContext('2d');
-  const isMane = item.mode === 'mane';
   const serifFont = en
     ? '"UTTU Regular", "Playfair Display", Georgia, serif'
     : '"Noto Serif SC", "UTTU Regular", "Songti SC", "Microsoft YaHei", serif';
@@ -5715,18 +4095,18 @@ async function exportPosterPng(item) {
         wmAlpha: 0.2,
         frameOuter: '#c89b54',
         frameInner: 'rgba(229, 186, 115, 0.34)',
-        stripe: isMane ? '#df6931' : '#e5ba73',
+        stripe: '#e5ba73',
         kicker: '#e5ba73',
         title: '#fbf4e8',
         bossSub: '#d8a66a',
         sub: '#c5b7a3',
-        rankNum: isMane ? '#f4b068' : '#f6cc78',
+        rankNum: '#f6cc78',
         rankLabel: '#bfa98a',
         divider: 'rgba(229, 186, 115, 0.32)',
         labelMuted: '#b9a68c',
         player: '#faf2e4',
         carry: '#d2c2ac',
-        score: isMane ? '#f4b068' : '#f6cc78',
+        score: '#f6cc78',
         psyTitle: '#f5ebdc',
         psySub: '#b8a892',
         resBg: 'rgba(255, 245, 228, 0.08)',
@@ -5749,18 +4129,18 @@ async function exportPosterPng(item) {
         wmAlpha: 0.14,
         frameOuter: '#8a5636',
         frameInner: 'rgba(138, 86, 54, 0.35)',
-        stripe: isMane ? '#a83328' : '#b2863e',
-        kicker: isMane ? '#8c3426' : '#7b5b25',
+        stripe: '#b2863e',
+        kicker: '#7b5b25',
         title: '#1b120d',
         bossSub: '#9c4e2e',
         sub: '#5c4738',
-        rankNum: isMane ? '#b93a2b' : '#8d6423',
+        rankNum: '#8d6423',
         rankLabel: '#6b5241',
         divider: 'rgba(90, 56, 36, 0.32)',
         labelMuted: '#6b5241',
         player: '#1c120d',
         carry: '#5a4334',
-        score: isMane ? '#9c3d22' : '#8b5e1d',
+        score: '#8b5e1d',
         psyTitle: '#2a1d15',
         psySub: '#6b5241',
         resBg: 'rgba(255, 252, 245, 0.65)',
@@ -5814,7 +4194,7 @@ async function exportPosterPng(item) {
   // 4. Masthead Header
   ctx.fillStyle = pal.kicker;
   ctx.font = `600 15px ${displayFont}`;
-  ctx.fillText(isMane ? t('posterKickerMane', {}, lang) : t('posterKickerFb', {}, lang), 58, 70);
+  ctx.fillText(t('posterKickerFb', {}, lang), 58, 70);
 
   const titleText = item.title || '';
   const maxTitleW = W - 270;
@@ -5837,7 +4217,7 @@ async function exportPosterPng(item) {
   ctx.font = `500 16px ${serifFont}`;
   const subText = item.subtitle || '';
   ctx.fillText(subText, 58, 156, W - 260);
-  if (!isMane && item.resonanceTen) {
+  if (item.resonanceTen) {
     const subW = Math.min(ctx.measureText(subText).width, W - 460);
     const tagText = t('posterRes10Badge', {}, lang);
     ctx.font = `700 12px ${serifFont}`;
@@ -5884,31 +4264,14 @@ async function exportPosterPng(item) {
   ctx.font = `500 17px ${serifFont}`;
   ctx.fillText(`${t('mainDpsLabel', {}, lang)}: ${item.carry || ''}`, 58, 288, 600);
 
-  if (isMane) {
-    const grade = resolveManeGrade(item.score, lang);
-    const gradeImg = grade.img ? await loadCanvasImg(grade.img) : null;
-    const scoreRight = gradeImg ? W - 144 : W - 58;
-    ctx.textAlign = 'right';
-    ctx.fillStyle = pal.labelMuted;
-    ctx.font = `600 13px ${serifFont}`;
-    ctx.fillText(t('scoreLabel', {}, lang), scoreRight, 216);
-    ctx.fillStyle = pal.score;
-    ctx.font = `700 42px ${displayFont}`;
-    ctx.fillText(formatScore(item.score, lang), scoreRight, 266);
-    ctx.textAlign = 'left';
-    if (gradeImg) {
-      ctx.drawImage(gradeImg, W - 130, 202, 72, 72);
-    }
-  } else {
-    ctx.textAlign = 'right';
-    ctx.fillStyle = pal.labelMuted;
-    ctx.font = `600 13px ${serifFont}`;
-    ctx.fillText(t('colRounds', {}, lang), W - 58, 216);
-    ctx.fillStyle = pal.score;
-    ctx.font = `700 42px ${serifFont}`;
-    ctx.fillText(formatRounds(item.rounds, lang), W - 58, 266);
-    ctx.textAlign = 'left';
-  }
+  ctx.textAlign = 'right';
+  ctx.fillStyle = pal.labelMuted;
+  ctx.font = `600 13px ${serifFont}`;
+  ctx.fillText(t('colRounds', {}, lang), W - 58, 216);
+  ctx.fillStyle = pal.score;
+  ctx.font = `700 42px ${serifFont}`;
+  ctx.fillText(formatRounds(item.rounds, lang), W - 58, 266);
+  ctx.textAlign = 'left';
 
   // 6. Deployed Squad Portrait Cards, Docked Psychubes & Non-Empty Resonance Codes
   const parsedSlots = parseLineupSlots(item.team, item.rawCarry || item.carry);
@@ -6047,9 +4410,9 @@ async function exportPosterPng(item) {
         }
 
         if (isCarry) {
-          ctx.fillStyle = isMane ? '#a83328' : '#d4a85a';
+          ctx.fillStyle = '#d4a85a';
           ctx.fillRect(x + cardW - 56, y + 8, 48, 22);
-          ctx.fillStyle = isMane ? '#fff6ee' : '#18130d';
+          ctx.fillStyle = '#18130d';
           ctx.font = `700 12px ${displayFont}`;
           ctx.textAlign = 'center';
           ctx.fillText(mainTag, x + cardW - 32, y + 23);
@@ -6175,13 +4538,7 @@ function openPoster(posterId) {
   if (!item) return;
   closeGlossaryPopover();
 
-  const isMane = item.mode === 'mane';
-  const resultHtml = isMane
-    ? `<div style="display:flex;align-items:center;gap:10px">
-         <span class="poster-score">${formatScore(item.score, lang)}</span>
-         ${renderGradeStamp(item.score, lang)}
-       </div>`
-    : `<span class="poster-score">${esc(formatRounds(item.rounds, lang))}</span>`;
+  const resultHtml = `<span class="poster-score">${esc(formatRounds(item.rounds, lang))}</span>`;
 
   let safeUrl = '';
   let urlHost = '';
@@ -6279,11 +4636,11 @@ function openPoster(posterId) {
       ${item.bossThumb ? `<div class="poster-boss-wm" style="background-image:url('${esc(item.bossThumb)}')" aria-hidden="true"></div>` : ''}
       <div class="poster-head">
         <div>
-          <div class="poster-kicker">${esc(isMane ? t('posterKickerMane', {}, lang) : t('posterKickerFb', {}, lang))}</div>
+          <div class="poster-kicker">${esc(t('posterKickerFb', {}, lang))}</div>
           <h3>${esc(item.title)}</h3>
           <div class="poster-sub-row">
             <div class="poster-sub">${esc(item.subtitle)}</div>
-            ${!isMane && item.resonanceTen ? `<span class="poster-res10-badge">${esc(t('posterRes10Badge', {}, lang))}</span>` : ''}
+            ${item.resonanceTen ? `<span class="poster-res10-badge">${esc(t('posterRes10Badge', {}, lang))}</span>` : ''}
           </div>
         </div>
         <div class="poster-rank-box">
@@ -6319,66 +4676,10 @@ function openPoster(posterId) {
 }
 
 /* ==================== Submit / Edit Modals & Offline Sandbox Submission ==================== */
-function maneMapChoices(maps, selected, lang = getLang()) {
-  return SECTION_KEYS.map((sec) => {
-    const group = maps.filter((m) => m.section === sec);
-    if (!group.length) return '';
-    return `<optgroup label="${esc(localizeSection(sec, lang))}">${optionsHtml(group.map((m) => [m.id, displayBossName(m.name, lang)]), selected)}</optgroup>`;
-  }).join('');
-}
-
-function maneScoreFieldsHtml(record, maps, lang = getLang()) {
-  const divLabels = divisionLabelsMap(lang);
-  return `
-    <div class="form-grid">
-      <div class="field"><label for="mMap">${esc(t('fieldBoss', {}, lang))} *</label><select id="mMap" name="map_id" required>${maneMapChoices(maps, record.map_id, lang)}</select></div>
-      <div class="field"><label for="mDiv">${esc(t('fieldDivision', {}, lang))} *</label><select id="mDiv" name="division">${optionsHtml(Object.entries(divLabels), record.division || 'zero')}</select></div>
-    </div>
-    <div class="form-grid">
-      <div class="field"><label for="mName">${esc(t('fieldPlayerName', {}, lang))} *</label><input id="mName" name="display_name" required minlength="2" maxlength="32" value="${esc(record.display_name || '')}" /></div>
-      <div class="field"><label for="mScore">${esc(t('fieldScore', {}, lang))} *</label><input id="mScore" name="score" required inputmode="numeric" placeholder="${esc(L('e.g. 30635308', '例如 30635308', lang))}" value="${esc(record.score ?? '')}" /></div>
-    </div>
-    ${renderTeamBuilderFieldHtml(lang)}
-    <div class="field"><label for="mLink">${esc(t('fieldRelatedUrl', {}, lang))}</label><input id="mLink" name="related_url" type="url" maxlength="2048" placeholder="${esc(t('fieldRelatedUrlPlaceholder', {}, lang))}" value="${esc(record.related_url || '')}" /></div>`;
-}
-
-function readManeFields(fd, { forEdit = false } = {}) {
-  const lang = getLang();
-  const scoreText = String(fd.get('score') ?? '').trim().replace(/[,，]/g, '');
-  const score = Number(scoreText);
-  const display_name = String(fd.get('display_name') ?? '').trim();
-  const division = String(fd.get('division') ?? '');
-
-  if (!DIVISION_KEYS.includes(division)) throw new Error(L('Please choose All P0 or Max Portray.', '请选择全 0 塑造或全满塑造。', lang));
-  if (display_name.length < 2 || display_name.length > 32) throw new Error(t('errPlayerRequired', {}, lang));
-  if (!/^\d+$/.test(scoreText) || !Number.isSafeInteger(score) || score < 1) {
-    throw new Error(t('errScoreInvalid', {}, lang));
-  }
-  const built = readTeamBuilderSubmission();
-  const res = {
-    map_id: String(fd.get('map_id')),
-    division,
-    display_name,
-    team: built.team,
-    carry: built.carry,
-    score,
-    related_url: parseHttpUrl(fd.get('related_url')) || null
-  };
-  if (forEdit) {
-    res.team_psychubes = built.hasPsychubes ? built.psychubes : null;
-    res.team_resonance_codes = built.hasResonance ? built.resonanceCodes : null;
-  } else {
-    if (built.hasPsychubes) res.team_psychubes = built.psychubes;
-    if (built.hasResonance) res.team_resonance_codes = built.resonanceCodes;
-  }
-  return res;
-}
-
-function bindProofRecognition(form, kind, applyResult) {
-  const mane = kind === 'mane';
+function bindProofRecognition(form, applyResult) {
   const proof = form.elements.namedItem('proof');
-  const note = form.querySelector(mane ? '#mScreenshotStatus' : '#fbScreenshotStatus');
-  const preview = form.querySelector(mane ? '#mProofPreview' : '#fbProofPreview');
+  const note = form.querySelector('#fbScreenshotStatus');
+  const preview = form.querySelector('#fbProofPreview');
   const undo = [];
   let request = 0;
   proof.addEventListener('change', async () => {
@@ -6427,7 +4728,7 @@ function bindProofRecognition(form, kind, applyResult) {
         ? L('Compressing and analyzing…', '正在压缩和识别截图…', lang)
         : L('Reading screenshot…', '正在识别截图…', lang);
       const ocr = Promise.all([imageReady, loadOcrModule()]).then(([image, module]) =>
-        mane ? module.recognizeManeScreenshot(image, crop) : module.recognizeFlashbackScreenshot(image, crop)
+        module.recognizeFlashbackScreenshot(image, crop)
       );
       const [prepared, result] = await Promise.allSettled([prep, ocr]);
       if (!valid()) return;
@@ -6446,9 +4747,7 @@ function bindProofRecognition(form, kind, applyResult) {
       if (result.status === 'rejected') {
         note.textContent = L('Recognition failed to run. Retry or fill in manually.', '识别未能运行，可点「框选重识别」重试，或手动填写。', lang);
       } else if (!result.value) {
-        note.textContent = mane
-          ? L('Select the full result screen with the score and team, or fill in manually.', '未认出结算页。请框选含积分和队伍的完整游戏画面，或手动填写。', lang)
-          : L('Select the full victory screen with stage and rounds, or fill in manually.', '未认出通关页。请框选含关卡和回合数的完整胜利画面，或手动填写。', lang);
+          note.textContent = L('Select the full victory screen with stage and rounds, or fill in manually.', '未认出通关页。请框选含关卡和回合数的完整胜利画面，或手动填写。', lang);
       } else {
         note.textContent = applyResult(result.value, undo, lang);
         if (crop) note.textContent += L(' Full image kept for review.', ' 投稿仍使用整张截图。', lang);
@@ -6489,38 +4788,6 @@ function fillRecognizedSlots(slots, undo, lang) {
     `已补填 ${chars} 个角色、${cubes} 个心相，请核对后提交。`, lang);
 }
 
-function bindManeScreenshot(form, maps) {
-  const map = form.elements.namedItem('map_id');
-  const score = form.elements.namedItem('score');
-  let mapEdited = false, scoreEdited = !!score.value;
-  map.addEventListener('change', () => { mapEdited = true; });
-  score.addEventListener('input', () => { scoreEdited = true; });
-  bindProofRecognition(form, 'mane', (result, undo, lang) => {
-    const match = maps.find(m => m.name.replace('饥谨', '饥馑') === result.mapName);
-    if (match && !mapEdited) {
-      const previous = map.value;
-      map.value = match.id;
-      undo.push(() => {
-        if (!mapEdited && map.value === match.id) map.value = previous;
-      });
-    }
-    if (result.score && !scoreEdited) {
-      score.value = result.score;
-      undo.push(() => {
-        if (!scoreEdited && score.value === result.score) score.value = '';
-      });
-    }
-    const points = result.score ? formatScore(result.score, lang) : L('Check score', '积分待确认', lang);
-    if (result.layout === 'score-only') {
-      return L(`Score only: ${points}. Use the results screen showing the team for review.`,
-        `仅识别到积分 ${points}。请换用包含队伍的完整结算截图，方便审核。`, lang);
-    }
-    const boss = match ? displayBossName(match.name, lang) : L('Select boss', '请手选首领', lang);
-    const team = fillRecognizedSlots(result.slots, undo, lang);
-    return L(`Detected: ${boss} · ${points}. ${team}`, `识别结果：${boss} · ${points}。${team}`, lang);
-  });
-}
-
 function bindFlashbackScreenshot(form) {
   const stage = form.elements.namedItem('stage');
   const rounds = form.elements.namedItem('rounds');
@@ -6531,7 +4798,7 @@ function bindFlashbackScreenshot(form) {
     delete form.dataset.ocrStageNumber;
   });
   rounds.addEventListener('change', () => { roundsEdited = true; });
-  bindProofRecognition(form, 'flashback', (result, undo, lang) => {
+  bindProofRecognition(form, (result, undo, lang) => {
     const detected = standardStages(version.value).find(entry => entry.stage_no === result.stage);
     if (detected && !stageEdited) {
       const previous = stage.value;
@@ -6555,161 +4822,6 @@ function bindFlashbackScreenshot(form) {
     const team = fillRecognizedSlots(result.slots, undo, lang);
     return L(`Detected: ${label} · ${count}. ${team}`, `识别结果：${label} · ${count}。${team}`, lang);
   });
-}
-
-function openManeSubmitModal() {
-  const lang = getLang();
-  const maps = state.maneMaps.filter(isMapOpen);
-  if (!state.connected || !maps.length) return toast(t('bossNotOpenYet', {}, lang));
-  let nick = state.profile?.display_name || '';
-  try { nick = nick || localStorage.getItem('mane-nickname') || ''; } catch {}
-  const draft = loadSubmitDraft('mane');
-  if (draft) restoreModalBuildFromDraft(draft);
-  else resetModalBuildState();
-
-  const isOffline = isOfflineSandboxMode() && state.dataSource === 'offline';
-  const initialMapId = (draft?.map_id && maps.some((m) => m.id === draft.map_id)) ? draft.map_id : state.maneMapId;
-  const initialDiv = (draft?.division && DIVISION_KEYS.includes(draft.division)) ? draft.division : state.maneDivision;
-  const initialNick = draft?.display_name || nick;
-  const draftBanner = draft
-    ? `<div class="draft-restore-bar" id="submitDraftBar"><span>✦ ${esc(t('draftRestored', {}, lang))}</span><button type="button" class="text-link-btn" data-clear-draft="mane">${esc(t('clearDraft', {}, lang))}</button></div>`
-    : '';
-  const offlineBanner = isOffline
-    ? `<div class="draft-restore-bar" style="border-left-color:var(--local-teal);border-color:rgba(140,211,200,0.45);background:rgba(68,148,138,0.16)"><span>✦ ${esc(t('offlineSubmitNote', {}, lang))}</span></div>`
-    : '';
-  const globalWelcome = renderGlobalServerNoticeHtml('mane-welcome', lang);
-
-  openModal(`
-    <div class="modal-eyebrow">MANE’S BULLETIN · SUBMIT</div>
-    <h2>${esc(t('submitManeTitle', {}, lang))}</h2>
-    <div class="modal-subtitle">
-      <span class="resonance-tag">✦ ${esc(L('Screenshot OCR Ready', '已支持图像识别', lang))}</span>
-      <small class="field-hint" style="display:block;margin-top:6px">${esc(t('submitManeSub', {}, lang))}</small>
-    </div>
-    ${globalWelcome}
-    ${offlineBanner}
-    ${draftBanner}
-    <form id="maneSubmitForm">
-      <div class="field">
-        <label for="mProof">${esc(t('fieldProof', {}, lang))}${isOffline ? ` (${esc(t('slotOptional', {}, lang))})` : ' *'}</label>
-        <input id="mProof" name="proof" type="file" accept="image/png,image/jpeg,image/webp" ${isOffline ? '' : 'required'} />
-        <span class="field-hint">${esc(isOffline ? L('Offline Sandbox Mode: screenshot optional; saved locally in your browser. Uploading one still runs OCR preview.', '离线沙盒模式：截图选填，投稿保存在本机浏览器中；上传截图仍可体验自动识别。', lang) : t('fieldProofHint', {}, lang))}</span>
-        <span class="field-hint" id="mScreenshotStatus" role="status"></span>
-        <div id="mProofPreview" class="proof-upload-preview" hidden></div>
-      </div>
-      ${maneScoreFieldsHtml({
-        map_id: initialMapId,
-        division: initialDiv,
-        display_name: initialNick,
-        score: draft?.score || '',
-        related_url: draft?.related_url || ''
-      }, maps, lang)}
-      ${contactFieldHtml(lang)}
-      <p class="submit-portray-note">✦ ${esc(t('submitPortrayLimitNote', {}, lang))}</p>
-      <div class="form-actions">
-        <button type="button" class="ghost-btn" id="clearDraftBtn" data-clear-draft="mane" ${draft ? '' : 'hidden'}>${esc(t('clearDraft', {}, lang))}</button>
-        <button type="button" class="outline-btn" data-action="close-modal">${esc(t('btnCancel', {}, lang))}</button>
-        <button type="submit" class="copper-btn">${esc(t('btnSubmitNow', {}, lang))} →</button>
-      </div>
-    </form>`, true);
-  const form = $('#maneSubmitForm');
-  if (draft?.contact && form?.elements?.namedItem('contact')) {
-    form.elements.namedItem('contact').value = draft.contact;
-  }
-  bindManeScreenshot(form, maps);
-}
-
-async function handleManeSubmit(form) {
-  const lang = getLang();
-  const fd = new FormData(form);
-  const record = readManeFields(fd);
-  const proof = fd.get('proof');
-  const hasFile = Boolean(proof && proof.size > 0);
-  let prepared = null;
-  if (hasFile) {
-    if (form._preparedProof?.sourceFile === proof) {
-      prepared = form._preparedProof;
-    } else if (form._preparedProofPromise?.sourceFile === proof) {
-      prepared = { sourceFile: proof, ...(await form._preparedProofPromise.promise) };
-      form._preparedProof = prepared;
-    } else {
-      prepared = { sourceFile: proof, ...(await prepareProofForUpload(proof, lang)) };
-      form._preparedProof = prepared;
-    }
-  }
-
-  if (isOfflineSandboxMode() && state.dataSource === 'offline') {
-    const nowIso = new Date().toISOString();
-    const localId = `local-${uid()}`;
-    const entry = {
-      id: localId,
-      player_id: 'local-sandbox',
-      map_id: record.map_id,
-      division: record.division,
-      display_name: record.display_name,
-      team: record.team,
-      carry: record.carry,
-      score: record.score,
-      related_url: record.related_url,
-      team_psychubes: record.team_psychubes || null,
-      team_resonance_codes: record.team_resonance_codes || null,
-      status: 'approved',
-      isLocal: true,
-      created_at: nowIso,
-      approved_at: nowIso
-    };
-    const store = loadOfflineSubmissions();
-    store.mane.unshift(entry);
-    saveOfflineSubmissions(store);
-    try { localStorage.setItem('mane-nickname', record.display_name); } catch {}
-    clearSubmitDraft('mane');
-    hydrateFromOfflineSnapshot();
-
-    const submittedMap = state.maneMaps.find((m) => m.id === record.map_id);
-    state.mode = 'mane';
-    state.manePage = 'scores';
-    if (submittedMap) state.maneSection = submittedMap.section;
-    state.maneMapId = record.map_id;
-    state.maneDivision = record.division;
-    state.maneCarry = '';
-    state.maneAfflatus = '';
-    state.maneQuery = '';
-    const pid = `mane-${localId}`;
-    state.highlightRecordId = pid;
-    pendingScrollRecordId = pid;
-    closeModal();
-    render();
-    toast(t('offlineSubmitSuccess', {}, lang));
-    return;
-  }
-
-  if (!hasFile || !prepared) throw new Error(t('errProofRequired', {}, lang));
-  await ensureSupabaseClient();
-
-  const session = state.session || (await checked(sb.auth.signInAnonymously())).session;
-  if (!session) throw new Error(L('Could not start submission session. Please retry.', '建立投稿会话失败，请重试。', lang));
-  const player_id = session.user.id;
-  const path = `${player_id}/${uid()}.${MIME_TO_EXT[prepared.mime]}`;
-  const bucket = sb.storage.from('mane-proofs');
-  await checked(bucket.upload(path, prepared.uploadFile, { contentType: prepared.mime }));
-  try {
-    await checked(sb.rpc('submit_mane_result', {
-      p_record: { ...record, evidence_path: path },
-      p_contact: String(fd.get('contact') ?? '').trim() || null
-    }));
-  } catch (err) {
-    await bucket.remove([path]);
-    if (isMissingBuildColumnError(err)) {
-      throw new Error(L('Live database has not enabled Psychube/Resonance columns yet. Clear builds or ask an admin to run the migration.', '线上数据库尚未添加心相/共鸣码存储列：请联系站长运行配套迁移 SQL，或暂时清空心相与共鸣码后再提交。', lang));
-    }
-    throw err;
-  }
-  state.session = session;
-  state.user = session.user;
-  try { localStorage.setItem('mane-nickname', record.display_name); } catch {}
-  clearSubmitDraft('mane');
-  closeModal();
-  toast(t('toastSubmitted', {}, lang));
 }
 
 function resonanceChoice(group, isChecked = false, lang = getLang()) {
@@ -6904,7 +5016,6 @@ async function handleFbSubmit(form) {
     clearSubmitDraft('flashback');
     hydrateFromOfflineSnapshot();
 
-    state.mode = 'flashback';
     state.fbPage = 'leaderboard';
     state.fbVersionId = versionId;
     state.fbStageId = stageId;
@@ -6974,38 +5085,12 @@ async function handleFbSubmit(form) {
   toast(t('toastSubmitted', {}, lang));
 }
 
-/* ==================== Offline Excel Export ==================== */
-async function exportOfflineExcel() {
-  const lang = getLang();
-  const date = getEffectiveDailyDate();
-  const { division, map } = state.maneDaily;
-  const selectedMaps = map ? state.maneMaps.filter((m) => m.id === map) : state.maneMaps;
-  const dailyRows = filterOfflineDailyRows(state.maneDailyScores, {
-    date,
-    division,
-    mapIds: map ? [map] : []
-  });
-  await exportManeWorkbook({
-    date,
-    divisions: division ? [division] : DIVISION_KEYS,
-    maps: selectedMaps.length ? selectedMaps : state.maneMaps,
-    dailyRows,
-    totals: state.maneTotals,
-    currentMaps: state.manePage === 'totals' && state.maneTotalSection === 'new' ? currentTotalMaps() : null,
-    divisionLabels: divisionLabelsMap(lang),
-    sectionLabels: sectionLabelsMap(lang),
-    lang
-  });
-  toast(L('Excel workbook exported.', 'Excel 表格已导出。', lang));
-}
-
 /* ==================== My Submissions & Account / Moderation ==================== */
-async function openMySubmissions(mode = state.mode) {
+async function openMySubmissions() {
   const lang = getLang();
-  const flashback = mode === 'flashback';
   const isOffline = isOfflineSandboxMode() && state.dataSource === 'offline';
   const localStore = isOffline ? loadOfflineSubmissions() : null;
-  const offlineRows = isOffline ? (flashback ? localStore.flashback : localStore.mane) : null;
+  const offlineRows = isOffline ? localStore.flashback : null;
   const footerNote = isOffline
     ? t('mySubOffline', {}, lang)
     : L(
@@ -7014,10 +5099,7 @@ async function openMySubmissions(mode = state.mode) {
         lang
       );
 
-  openModal(`<div class="moderation-tabs modal-top-tabs" role="group" aria-label="${esc(t('modeSwitcherAria', {}, lang))}">
-    <button class="outline-btn ${flashback ? '' : 'selected'}" type="button" data-progress-board="mane">${esc(t('modeMane', {}, lang))}</button>
-    <button class="outline-btn ${flashback ? 'selected' : ''}" type="button" data-progress-board="flashback">${esc(t('modeFlashback', {}, lang))}</button>
-  </div><section id="progressPanel"></section><p class="field-hint">${esc(footerNote)}</p>`, true);
+  openModal(`<section id="progressPanel"></section><p class="field-hint">${esc(footerNote)}</p>`, true);
 
   const host = $('#progressPanel');
   if (!host) return;
@@ -7030,7 +5112,7 @@ async function openMySubmissions(mode = state.mode) {
       await syncAuth();
     } catch (err) {
       if (!host.isConnected) return;
-      host.innerHTML = `<div class="section-header"><div><h2>${esc(t('mySubTitle', {}, lang))}</h2></div></div><div class="empty-state"><h3>${esc(L('Unable to reach live server', '暂时无法连接实时服务器', lang))}</h3><p>${esc(err?.message || t('offlineSyncFail', {}, lang))}</p><div class="form-actions"><button type="button" class="outline-btn" data-progress-board="${esc(mode)}">${esc(L('Retry ↻', '重试 ↻', lang))}</button></div></div>`;
+      host.innerHTML = `<div class="section-header"><div><h2>${esc(t('mySubTitle', {}, lang))}</h2></div></div><div class="empty-state"><h3>${esc(L('Unable to reach live server', '暂时无法连接实时服务器', lang))}</h3><p>${esc(err?.message || t('offlineSyncFail', {}, lang))}</p><div class="form-actions"><button type="button" class="outline-btn" data-action="my-submissions">${esc(L('Retry ↻', '重试 ↻', lang))}</button></div></div>`;
       return;
     }
     if (!host.isConnected) return;
@@ -7039,12 +5121,12 @@ async function openMySubmissions(mode = state.mode) {
   mountSubmissionProgress(host, {
     client: activeClient,
     ownerId: isOffline ? null : state.user?.id,
-    table: flashback ? 'submissions' : 'mane_entries',
-    columns: flashback ? 'stage_id,group_code,carry_name,rounds,team,resonance_ten' : 'map_id,division,carry,score,team',
+    table: 'submissions',
+    columns: 'stage_id,group_code,carry_name,rounds,team,resonance_ten',
     offlineRows,
     onClearOffline: isOffline
       ? () => {
-          clearOfflineSubmissions(flashback ? 'flashback' : 'mane');
+          clearOfflineSubmissions();
           hydrateFromOfflineSnapshot();
           render();
           toast(t('offlineClearedToast', {}, lang));
@@ -7054,14 +5136,6 @@ async function openMySubmissions(mode = state.mode) {
     lang,
     describe(row) {
       const who = row.display_name ? `${row.display_name} · ` : '';
-      if (!flashback) {
-        const map = state.maneMaps.find((item) => item.id === row.map_id);
-        const bossTitle = map ? displayBossName(map.name, lang) : L('Hidden Boss', '已隐藏地图', lang);
-        return {
-          title: bossTitle,
-          summary: `${who}${localizeDivision(row.division, lang)} · ${t('mainDpsLabel', {}, lang)}: ${displayCarryNames(row.carry, lang)} · ${formatScore(row.score, lang)}`
-        };
-      }
       const stage = state.fbStages.find((item) => item.id === row.stage_id);
       const stageTitle = stage ? localizeStageName(stage, lang) : L('Hidden Stage', '已隐藏关卡', lang);
       return {
@@ -7126,7 +5200,6 @@ function renderAdminBuildSummaryHtml(row, lang = getLang()) {
 }
 
 const adminFilters = {
-  mane: { tab: '', name: '', location: '', division: '', page: 0 },
   flashback: { tab: '', name: '', location: '', division: '', page: 0 }
 };
 const moderationReloads = new WeakMap();
@@ -7177,8 +5250,6 @@ async function finishReview(dialog, board, tab, message, { changedRankings = fal
   if (current?.tab === tab) {
     card?.remove();
     await current.load(true);
-  } else if (board === 'mane') {
-    await openManeAdmin(tab);
   } else {
     await openFbAdmin(tab);
   }
@@ -7193,17 +5264,17 @@ async function showReviewProof(button) {
   const original = button.dataset.proofSize === 'original';
   const size = original ? 'original' : 'preview';
   if (box.dataset.proofSize === size) return;
-  const board = button.dataset.maneProof ? 'mane' : 'flashback';
-  const id = button.dataset.maneProof || button.dataset.fbProof;
-  const controls = card.querySelectorAll('[data-mane-proof], [data-fb-proof]');
+  const board = 'flashback';
+  const id = button.dataset.fbProof;
+  const controls = card.querySelectorAll('[data-fb-proof]');
   if ([...controls].some((control) => control.disabled)) return;
   controls.forEach((control) => { control.disabled = true; });
   status.textContent = original ? L('Loading original image…', '正在读取原图…', lang) : L('Generating preview…', '正在生成截图预览…', lang);
   try {
     let file;
     if (original) {
-      const table = board === 'mane' ? 'mane_entries' : 'submissions';
-      const bucket = board === 'mane' ? 'mane-proofs' : 'proofs';
+      const table = 'submissions';
+      const bucket = 'proofs';
       const row = await checked(sb.from(table).select('evidence_path').eq('id', id).single());
       file = await checked(sb.storage.from(bucket).download(row.evidence_path));
     } else {
@@ -7233,7 +5304,7 @@ async function showReviewProof(button) {
 
 function reviewProofHtml(board, id, hasProof, lang = getLang()) {
   if (!hasProof) return '';
-  const attribute = board === 'mane' ? 'data-mane-proof' : 'data-fb-proof';
+  const attribute = 'data-fb-proof';
   return `
     <div class="review-proof">
       <span class="review-proof-status" role="status"></span>
@@ -7243,241 +5314,6 @@ function reviewProofHtml(board, id, hasProof, lang = getLang()) {
       <button type="button" class="outline-btn" ${attribute}="${esc(id)}">${esc(L('Preview Proof', '查看截图预览', lang))}</button>
       <button type="button" class="text-link-btn" ${attribute}="${esc(id)}" data-proof-size="original">${esc(L('View Original', '查看原图', lang))}</button>
     </div>`;
-}
-
-function openManeExport(status) {
-  const lang = getLang();
-  if (!state.isAdmin) return toast(L('Admin access required.', '仅管理员可导出成绩。', lang));
-  const groups = new Map();
-  for (const map of state.maneMaps) {
-    const group = `${map.edition} · ${localizeSection(map.section, lang)}`;
-    if (!groups.has(group)) groups.set(group, []);
-    groups.get(group).push(map);
-  }
-  openModal(`
-    <div class="modal-eyebrow">MANE’S BULLETIN · EXPORT</div>
-    <h2>${esc(t('adminExportExcel', {}, lang))}</h2>
-    <form id="maneExportForm">
-      <fieldset style="border:1px solid var(--line-hair);margin:0 0 12px;min-width:0">
-        <legend>${esc(L('Sheets', '导出内容', lang))}</legend>
-        <div style="display:flex;flex-wrap:wrap;gap:12px">
-          <label><input type="checkbox" name="sheet" value="daily" checked> ${esc(t('navDaily', {}, lang))}</label>
-          <label><input type="checkbox" name="sheet" value="totals" checked> ${esc(t('navTotals', {}, lang))}</label>
-        </div>
-      </fieldset>
-      <div class="form-grid">
-        <div class="field"><label for="maneExportDivision">${esc(t('fieldDivision', {}, lang))}</label>
-          <select id="maneExportDivision" name="division">${optionsHtml([['', t('dailyAllDivisions', {}, lang)], ...Object.entries(divisionLabelsMap(lang))], '')}</select>
-        </div>
-        <div class="field"><label for="maneExportScope">${esc(t('navTotals', {}, lang))}</label>
-          <select id="maneExportScope" name="totalScope">
-            <option value="current">${esc(t('currentThree', {}, lang))}</option>
-            <option value="custom">${esc(L('Selected bosses by edition', '按下方所选地图分区、分版本统计', lang))}</option>
-          </select>
-        </div>
-      </div>
-      <fieldset style="border:1px solid var(--line-hair);margin:0 0 12px;min-width:0">
-        <legend>${esc(L('Bosses for daily scores and custom totals', '每日新分与自选总分的地图', lang))}</legend>
-        <div class="form-actions" style="justify-content:flex-start;margin:6px 0">
-          <button type="button" class="outline-btn" data-mane-export-maps="all">${esc(t('afflatusAll', {}, lang))}</button>
-          <button type="button" class="outline-btn" data-mane-export-maps="none">${esc(t('resetFilter', {}, lang))}</button>
-        </div>
-        <div style="max-height:190px;overflow:auto">
-          ${[...groups].map(([group, maps]) => `<div>
-            <strong class="field-hint">${esc(group)}</strong>
-            ${maps.map((map) => `<label style="display:flex;align-items:center;gap:8px">
-              <input type="checkbox" name="map" value="${esc(map.id)}" checked> ${esc(displayBossName(map.name, lang))}
-            </label>`).join('')}
-          </div>`).join('')}
-        </div>
-      </fieldset>
-      <div class="form-actions">
-        <button type="button" class="outline-btn" data-mane-admin="${esc(status)}">${esc(t('btnCancel', {}, lang))}</button>
-        <button type="submit" class="copper-btn">${esc(t('btnExportExcel', {}, lang))}</button>
-      </div>
-    </form>`, true);
-}
-
-async function submitManeExport(form) {
-  const lang = getLang();
-  if (!state.isAdmin) throw new Error(L('Admin access required.', '仅管理员可导出成绩。', lang));
-  const fields = new FormData(form);
-  const sheets = new Set(fields.getAll('sheet'));
-  const selected = new Set(fields.getAll('map'));
-  const maps = state.maneMaps.filter((map) => selected.has(map.id));
-  if (!sheets.size) throw new Error(L('Select at least one sheet.', '请至少选择一种导出内容。', lang));
-  const current = sheets.has('totals') && fields.get('totalScope') === 'current';
-  if (!maps.length && (sheets.has('daily') || !current)) throw new Error(L('Select at least one boss.', '请至少选择一个关卡。', lang));
-  const division = fields.get('division');
-  if (division && !DIVISION_KEYS.includes(division)) throw new Error(L('Invalid division.', '筛选条件无效。', lang));
-  const date = todayInBeijing();
-  const [dailyRows, totals, currentIds] = await Promise.all([
-    sheets.has('daily') ? loadManeDailyRows({ date, division, mapIds: maps.map((map) => map.id) }) : null,
-    sheets.has('totals') ? loadPages('mane_carry_total_leaderboard', ['section', 'edition', 'division', 'carry_key']) : null,
-    current ? loadManeTotalMapIds() : null
-  ]);
-  if (!form.isConnected || !state.isAdmin) return;
-  await exportManeWorkbook({
-    date,
-    divisions: division ? [division] : DIVISION_KEYS,
-    maps,
-    dailyRows,
-    totals,
-    currentMaps: currentIds?.map((id) => state.maneMaps.find((m) => m.id === id)),
-    divisionLabels: divisionLabelsMap(lang),
-    sectionLabels: sectionLabelsMap(lang),
-    lang,
-    canDownload: () => form.isConnected && state.isAdmin
-  });
-}
-
-async function openManeAdmin(status = 'pending') {
-  const lang = getLang();
-  if (!state.isAdmin || !sb) return toast(L('Admin access required.', '仅管理员可访问审核后台。', lang));
-  openModal(`
-    <div class="modal-eyebrow">MODERATION · ${esc(t('modeMane', {}, lang))}</div>
-    <h2>${esc(t('adminTitle', {}, lang))}</h2>
-    <div class="moderation-tabs">
-      ${ADMIN_STATUS_KEYS.map((k) =>
-        `<button type="button" class="outline-btn ${k === status ? 'selected' : ''}" data-mane-admin="${k}">${esc(localizeStatus(k, lang))}</button>`
-      ).join('')}
-      <button type="button" class="outline-btn" data-mane-export="${esc(status)}">${esc(t('adminExportExcel', {}, lang))}</button>
-      <button type="button" class="outline-btn" data-action="mane-maps-admin">${esc(t('adminMapsManage', {}, lang))}</button>
-      <button type="button" class="ghost-btn" data-action="fb-admin-open">${esc(t('modeFlashback', {}, lang))} ⇄</button>
-    </div>
-    <div id="adminList"><p class="modal-subtitle">${esc(t('emptyTitleLoading', {}, lang))}</p></div>`, true);
-
-  const list = $('#adminList');
-  try {
-    const maps = await checked(sb.from('mane_maps').select('id,name,section,edition,active')
-      .order('edition', { ascending: false }).order('position'));
-    const groups = new Map();
-    for (const map of maps) {
-      const label = `${map.edition} · ${localizeSection(map.section, lang)}`;
-      if (!groups.has(label)) groups.set(label, []);
-      const bName = displayBossName(map.name, lang);
-      groups.get(label).push([map.id, map.active ? bName : `${bName} (${L('Hidden', '隐藏', lang)})`]);
-    }
-    const fetchRows = (filters) => checked(filterModerationRows(
-      sb.from('mane_entries')
-        .select('*,submission_contacts(contact)')
-        .eq('status', status)
-        .is('archived_at', null),
-      filters, 'map_id', 'division'
-    ));
-    const teamJoiner = isEn(lang) ? ', ' : '、';
-    await renderFilteredAdmin(list, 'mane', status, t('fieldBoss', {}, lang), [...groups], fetchRows, (rows) => rows.length
-      ? rows.map((row) => {
-          const map = maps.find((m) => m.id === row.map_id);
-          return `
-            <article class="review-card" data-entry="${esc(row.id)}" data-revision="${esc(row.updated_at)}" data-status="${esc(status)}">
-              <div class="review-top">
-                <strong>${esc(row.display_name)}</strong>
-                <span class="score-value" style="font-size:16px">${formatScore(row.score, lang)}</span>
-              </div>
-              <div class="review-meta">
-                ${esc(map ? displayBossName(map.name, lang) : L('Hidden Boss', '已隐藏地图', lang))} · ${esc(localizeDivision(row.division, lang))} · ${esc(formatDateTime(row.created_at, lang))}<br/>
-                ${esc(t('mainDpsLabel', {}, lang))}: ${esc(displayCarryNames(row.carry, lang))} | ${esc(t('colLineup', {}, lang))}: ${esc((row.team || []).map((n) => displayCharacterName(n, lang)).join(teamJoiner))}
-                ${renderAdminBuildSummaryHtml(row, lang)}
-                ${row.review_note ? `<br/>${esc(L('Note', '备注', lang))}: ${esc(row.review_note)}` : ''}
-              </div>
-              ${adminContact(row.submission_contacts, lang)}${safeLinkHtml(row.related_url, t('relatedLink', {}, lang))}
-              ${reviewProofHtml('mane', row.id, row.evidence_path, lang)}
-              <div class="review-actions">
-                <button type="button" class="outline-btn" data-mane-edit="${esc(row.id)}">${esc(t('adminEdit', {}, lang))}</button>
-                ${status === 'pending' ? `<button type="button" class="approve-btn" data-mane-decision="approved">✓ ${esc(t('adminApprove', {}, lang))}</button><button type="button" class="danger-btn" data-mane-decision="rejected">× ${esc(t('adminReject', {}, lang))}</button>` : ''}
-                ${status === 'approved' ? `<button type="button" class="danger-btn" data-mane-decision="removed">${esc(t('adminDelete', {}, lang))}</button>` : ''}
-                ${status === 'rejected' ? `<button type="button" class="approve-btn" data-action="mane-reopen">${esc(L('Reopen', '退回待审核', lang))}</button><button type="button" class="danger-btn" data-action="mane-delete-rejected">${esc(t('adminDelete', {}, lang))}</button>` : ''}
-              </div>
-            </article>`;
-        }).join('')
-      : `<div class="empty-state"><h3>${esc(t('emptyTitleEmpty', {}, lang))}</h3></div>`);
-  } catch (err) {
-    if (list?.isConnected) list.innerHTML = `<p class="modal-subtitle">${esc(err.message)}</p>`;
-  }
-}
-
-function renderTotalMapsForm(maps, ids, lang) {
-  const choices = maps.filter((m) => m.active).map((m) => [
-    m.id, `${displayBossName(m.name, lang)} · ${m.edition} · ${localizeSection(m.section, lang)}`
-  ]);
-  return `<form id="maneTotalMapsForm" class="review-card">
-    <h3 style="margin:0 0 6px">${esc(L('Current three bosses', '总分榜选图', lang))}</h3>
-    <p class="review-meta">${esc(L(
-      'Choose three distinct visible bosses from any version. Saving updates both divisions and keeps all individual records.',
-      '从显示中的地图任选三张，可跨版本、跨分区。保存后两个塑造组一起换榜，单图成绩保留。', lang))}</p>
-    <div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr))">
-      ${totalMapSlots.map((slot, i) => `<div class="field">
-        <label for="total-${slot}">${esc(L(`Boss ${i+1}`, `第 ${i+1} 张图`, lang))}</label>
-        <select required id="total-${slot}" name="${slot}" data-original="${esc(ids[i])}">
-          ${optionsHtml([['', L('Select boss', '选择地图', lang)], ...choices], ids[i])}
-        </select>
-      </div>`).join('')}
-    </div>
-    <div class="form-actions" style="margin-top:0">
-      <button type="submit" class="copper-btn">${esc(L('Save current bosses', '保存总分榜选图', lang))}</button>
-    </div>
-  </form>`;
-}
-
-async function saveManeTotalMaps(form) {
-  const fields = totalMapSlots.map((slot) => form.elements.namedItem(slot));
-  const ids = fields.map((field) => field.value);
-  if (ids.some((id) => !id) || new Set(ids).size !== 3) {
-    throw new Error(L('Select three different bosses.', '请选择三张不同的地图。'));
-  }
-  // Match the previously displayed slots so two admins cannot silently overwrite each other.
-  const before = Object.fromEntries(fields.map((f) => [f.name, f.dataset.original]));
-  const next = Object.fromEntries(fields.map((f) => [f.name, f.value]));
-  let updated;
-  try {
-    updated = await checked(sb.from('mane_total_maps').update(next).match(before).select('map_1,map_2,map_3'));
-  } catch (err) {
-    if (err.code === '23503') throw new Error(L('A boss has been hidden. Reopen Manage Bosses.', '有地图已被隐藏，请重新打开地图管理。'));
-    throw err;
-  }
-  if (!updated.length) throw new Error(L('Selection changed. Reopen Manage Bosses.', '选图已被其他管理员修改，请重新打开地图管理。'));
-  await inflightSlices.get('maneTotals')?.catch(() => {});
-  state.maneTotalMapIds = ids;
-  state.maneTotalSection = 'new';
-  loadedSlices.maneTotals = false;
-  if (form.isConnected) closeModal();
-  render();
-  await loadAllData();
-  toast(L('Current bosses saved for both divisions.', '总分榜选图已保存，两个塑造组均已更新。'));
-}
-
-async function openManeMapsAdmin() {
-  const lang = getLang();
-  if (!state.isAdmin || !sb) return;
-  const [maps, ids] = await Promise.all([
-    checked(sb.from('mane_maps').select('*').order('edition', { ascending: false }).order('position')),
-    loadManeTotalMapIds()
-  ]);
-  openModal(`
-    <div class="modal-eyebrow">MANE MAPS</div>
-    <h2>${esc(t('adminMapsManage', {}, lang))}</h2>
-    <div class="moderation-tabs"><button type="button" class="outline-btn" data-mane-admin="pending">← ${esc(t('btnCancel', {}, lang))}</button></div>
-    ${renderTotalMapsForm(maps, ids, lang)}
-    <form id="maneMapForm" style="margin-bottom:18px">
-      <div class="form-grid">
-        <div class="field"><label for="mmName">${esc(t('fieldBoss', {}, lang))} *</label><input id="mmName" name="name" required maxlength="60" /></div>
-        <div class="field"><label for="mmEd">${esc(t('fieldVersion', {}, lang))} *</label><input id="mmEd" name="edition" required maxlength="30" value="${esc(maps[0]?.edition || '4.1')}" /></div>
-        <div class="field"><label for="mmSec">${esc(t('sectionLabel', {}, lang))}</label><select id="mmSec" name="section">${optionsHtml(Object.entries(sectionLabelsMap(lang)), 'new')}</select></div>
-        <div class="field"><label for="mmPos">${esc(L('Order', '排序值', lang))}</label><input id="mmPos" name="position" type="number" min="1" value="100" required /></div>
-      </div>
-      <div class="form-actions"><button type="submit" class="copper-btn">${esc(L('Add Boss', '新增首领地图', lang))}</button></div>
-    </form>
-    ${maps.map((m) => `
-      <article class="review-card" style="display:flex;align-items:center;justify-content:space-between;gap:12px">
-        <div>
-          <strong>${esc(displayBossName(m.name, lang))}</strong>
-          <div class="review-meta" style="margin:2px 0 0">${esc(m.edition)} · ${esc(localizeSection(m.section, lang))} · ${esc(m.active ? L('Visible', '显示中', lang) : L('Hidden', '已隐藏', lang))}</div>
-        </div>
-        ${ids.includes(m.id)
-          ? `<span class="paper-tag dark" style="flex-shrink:0">${esc(t('currentThree', {}, lang))}</span>`
-          : `<button type="button" class="outline-btn" data-toggle-mane-map="${esc(m.id)}" data-active="${m.active}">${esc(m.active ? L('Hide', '隐藏地图', lang) : L('Restore', '恢复显示', lang))}</button>`}
-      </article>`).join('')}`, true);
 }
 
 async function openFbAdmin(tab = 'pending', openStage = '') {
@@ -7493,7 +5329,6 @@ async function openFbAdmin(tab = 'pending', openStage = '') {
         .map((k) => `<button type="button" class="outline-btn ${k === tab ? 'selected' : ''}" data-fb-admin="${k}">${esc(localizeStatus(k, lang))}</button>`)
         .join('')}
       <button type="button" class="outline-btn" data-action="fb-versions-admin">${esc(t('adminVersionsManage', {}, lang))}</button>
-      <button type="button" class="ghost-btn" data-mane-admin="pending">${esc(t('modeMane', {}, lang))} ⇄</button>
     </div>
     <div id="adminList"><p class="modal-subtitle">${esc(t('emptyTitleLoading', {}, lang))}</p></div>`, true);
 
@@ -7628,13 +5463,8 @@ function render() {
   posterIndex.clear();
   renderChrome();
   renderMasthead();
-  $('#workspace').innerHTML = state.mode === 'mane'
-    ? renderManeWorkspace()
-    : renderFlashbackWorkspace();
+  $('#workspace').innerHTML = renderFlashbackWorkspace();
   writeHash();
-
-  const dailyResults = $('#maneDailyResults');
-  if (dailyResults) void fillManeDailyResults(dailyResults);
 
   // Center active boss/stage horizontally on mobile scrollable strip without shifting page scroll
   const dossierList = document.querySelector('.dossier-list');
@@ -7713,20 +5543,9 @@ document.addEventListener('click', async (ev) => {
       return;
     }
 
-    if (btn.dataset.modeSwitch) {
-      state.mode = btn.dataset.modeSwitch;
-      state.maneSelectedAppraisal = -1;
-      state.highlightRecordId = '';
-      state.mobileFilterOpen = false;
-      render();
-      void ensureActiveViewData();
-      return;
-    }
-    if (btn.dataset.switchMode) {
+    if (btn.dataset.switchMode === 'flashback') {
       ev.preventDefault();
-      state.mode = btn.dataset.switchMode;
-      state.manePage = 'scores';
-      state.maneSelectedAppraisal = -1;
+      state.fbPage = 'leaderboard';
       state.highlightRecordId = '';
       state.mobileFilterOpen = false;
       render();
@@ -7734,13 +5553,7 @@ document.addEventListener('click', async (ev) => {
       return;
     }
     if (btn.dataset.subpage) {
-      if (state.mode === 'mane') {
-        state.manePage = btn.dataset.subpage;
-        if (state.manePage === 'totals') {
-          state.maneTotalSection = 'new';
-          loadedSlices.maneTotals = false;
-        }
-      } else state.fbPage = btn.dataset.subpage;
+      state.fbPage = btn.dataset.subpage;
       state.highlightRecordId = '';
       state.mobileFilterOpen = false;
       render();
@@ -7751,27 +5564,15 @@ document.addEventListener('click', async (ev) => {
     // Sidebar / Board Intel Main DPS & Support click-to-filter
     if (btn.dataset.metaCarry) {
       const key = btn.dataset.metaCarry;
-      const mode = btn.dataset.metaMode || state.mode;
-      if (mode === 'mane') {
-        state.maneRoleMode = 'carry';
-        state.maneCarry = state.maneCarry === key ? '' : key;
-      } else {
-        state.fbRoleMode = 'carry';
-        state.fbCarry = state.fbCarry === key ? '' : key;
-      }
+      state.fbRoleMode = 'carry';
+      state.fbCarry = state.fbCarry === key ? '' : key;
       render();
       return;
     }
     if (btn.dataset.metaMember) {
       const key = btn.dataset.metaMember;
-      const mode = btn.dataset.metaMode || state.mode;
-      if (mode === 'mane') {
-        state.maneRoleMode = 'member';
-        state.maneCarry = state.maneCarry === key ? '' : key;
-      } else {
-        state.fbRoleMode = 'member';
-        state.fbCarry = state.fbCarry === key ? '' : key;
-      }
+      state.fbRoleMode = 'member';
+      state.fbCarry = state.fbCarry === key ? '' : key;
       render();
       return;
     }
@@ -7791,30 +5592,14 @@ document.addEventListener('click', async (ev) => {
       return;
     }
 
-    // V2 Appraisal milestone selection
-    if (btn.dataset.selectAppraisal !== undefined) {
-      const idx = Number(btn.dataset.selectAppraisal);
-      state.maneSelectedAppraisal = state.maneSelectedAppraisal === idx ? -1 : idx;
-      render();
-      return;
-    }
-
     // V2 Dossier filter current board
     if (btn.dataset.filterDossierChar) {
       const key = btn.dataset.filterDossierChar;
-      if (state.mode === 'mane') {
-        state.manePage = 'scores';
-        state.maneRoleMode = 'member';
-        state.maneCarry = key;
-        state.maneAfflatus = '';
-        state.maneQuery = '';
-      } else {
-        state.fbPage = 'leaderboard';
-        state.fbRoleMode = 'member';
-        state.fbCarry = key;
-        state.fbAfflatus = '';
-        state.fbQuery = '';
-      }
+      state.fbPage = 'leaderboard';
+      state.fbRoleMode = 'member';
+      state.fbCarry = key;
+      state.fbAfflatus = '';
+      state.fbQuery = '';
       closeModal();
       render();
       return;
@@ -7835,27 +5620,8 @@ document.addEventListener('click', async (ev) => {
     }
 
     // Masthead / Dossier peak & fastest jump
-    if (btn.dataset.jumpManeRecord) {
-      if (dialog) closeModal();
-      state.mode = 'mane';
-      state.manePage = 'scores';
-      state.maneSection = btn.dataset.jumpSection || 'new';
-      state.maneMapId = btn.dataset.jumpMap || '';
-      state.maneDivision = btn.dataset.jumpDiv || 'max';
-      state.maneRoleMode = 'carry';
-      state.maneCarry = '';
-      state.maneAfflatus = '';
-      state.maneQuery = '';
-      state.maneSelectedAppraisal = -1;
-      const pid = `mane-${btn.dataset.jumpManeRecord}`;
-      state.highlightRecordId = pid;
-      pendingScrollRecordId = pid;
-      render();
-      return;
-    }
     if (btn.dataset.jumpFbRecord) {
       if (dialog) closeModal();
-      state.mode = 'flashback';
       state.fbPage = 'leaderboard';
       state.fbVersionId = btn.dataset.jumpVer || '';
       state.fbStageId = btn.dataset.jumpStage || '';
@@ -7872,53 +5638,6 @@ document.addEventListener('click', async (ev) => {
       return;
     }
 
-    if (btn.dataset.maneDailyDate) {
-      state.maneDaily.date = btn.dataset.maneDailyDate;
-      render();
-      return;
-    }
-    if (btn.dataset.jumpManeCarry) {
-      const carryKey = btn.dataset.jumpManeCarry;
-      const preferredMap = btn.dataset.jumpMap || '';
-      const preferredBoss = state.maneMaps.find((map) => map.id === preferredMap);
-      if (preferredBoss) state.maneSection = preferredBoss.section;
-      const sectionMaps = activeManeMaps(state.maneSection);
-      const mapMatchesCarry = (mapId) => state.maneScores.some((r) =>
-        r.map_id === mapId &&
-        r.division === state.maneDivision &&
-        splitCarries(r.carry).some((c) => canonicalCharacterKey(c) === carryKey)
-      );
-      let targetMap = preferredBoss?.id;
-      if (!targetMap) {
-        const hit = sectionMaps.find((m) => mapMatchesCarry(m.id));
-        targetMap = hit?.id || state.maneMapId;
-      }
-      state.mode = 'mane';
-      state.manePage = 'scores';
-      if (targetMap) state.maneMapId = targetMap;
-      state.maneRoleMode = 'carry';
-      state.maneCarry = carryKey;
-      state.maneAfflatus = '';
-      state.maneQuery = '';
-      state.highlightRecordId = '';
-      render();
-      return;
-    }
-    if (btn.dataset.jumpManePlayer) {
-      const playerName = btn.dataset.jumpManePlayer;
-      state.mode = 'mane';
-      state.manePage = 'scores';
-      state.maneSection = btn.dataset.jumpSection || 'new';
-      if (btn.dataset.jumpMap) state.maneMapId = btn.dataset.jumpMap;
-      state.maneDivision = btn.dataset.jumpDiv || 'zero';
-      state.maneRoleMode = 'carry';
-      state.maneCarry = '';
-      state.maneAfflatus = '';
-      state.maneQuery = playerName;
-      state.highlightRecordId = '';
-      render();
-      return;
-    }
     if (btn.dataset.jumpFbCarry) {
       const carryKey = btn.dataset.jumpFbCarry;
       const matches = state.fbRecords.filter((r) =>
@@ -7930,7 +5649,6 @@ document.addEventListener('click', async (ev) => {
         (state.fbCarryScope === 'period' && matches.find((r) => r.version_id === state.fbVersionId)) ||
         matches.find((r) => r.stage_id === state.fbStageId && r.group_code === state.fbGroup) ||
         matches[0];
-      state.mode = 'flashback';
       state.fbPage = 'leaderboard';
       if (best) {
         state.fbVersionId = best.version_id || state.fbStages.find((s) => s.id === best.stage_id)?.version_id || state.fbVersionId;
@@ -7954,7 +5672,6 @@ document.addEventListener('click', async (ev) => {
         matches.find((r) => r.version_id === state.fbVersionId && r.stage_id === state.fbStageId && r.group_code === state.fbGroup) ||
         matches.find((r) => r.version_id === state.fbVersionId) ||
         matches[0];
-      state.mode = 'flashback';
       state.fbPage = 'leaderboard';
       if (best) {
         state.fbVersionId = best.version_id || state.fbStages.find((s) => s.id === best.stage_id)?.version_id || state.fbVersionId;
@@ -7967,60 +5684,6 @@ document.addEventListener('click', async (ev) => {
       state.fbAfflatus = '';
       state.fbQuery = playerName;
       state.highlightRecordId = '';
-      render();
-      return;
-    }
-
-    // Mane filters
-    if (btn.dataset.maneSection) {
-      if (state.manePage === 'totals') {
-        state.maneTotalSection = btn.dataset.maneSection;
-        render();
-        return;
-      }
-      state.maneSection = btn.dataset.maneSection;
-      state.maneCarry = '';
-      state.maneAfflatus = '';
-      state.maneQuery = '';
-      state.maneSelectedAppraisal = -1;
-      state.highlightRecordId = '';
-      render();
-      return;
-    }
-    if (btn.dataset.maneMap) {
-      state.maneMapId = btn.dataset.maneMap;
-      state.maneCarry = '';
-      state.maneSelectedAppraisal = -1;
-      state.highlightRecordId = '';
-      if (state.manePage !== 'scores') state.manePage = 'scores';
-      render();
-      return;
-    }
-    if (btn.dataset.maneDiv) {
-      state.maneDivision = btn.dataset.maneDiv;
-      state.maneCarry = '';
-      state.maneSelectedAppraisal = -1;
-      state.highlightRecordId = '';
-      render();
-      return;
-    }
-    if (btn.dataset.maneRole) {
-      state.maneRoleMode = btn.dataset.maneRole;
-      render();
-      return;
-    }
-    if (btn.dataset.maneAff) {
-      state.maneAfflatus = state.maneAfflatus === btn.dataset.maneAff ? '' : btn.dataset.maneAff;
-      render();
-      return;
-    }
-    if (btn.dataset.manePlayerScope) {
-      state.manePlayerScope = btn.dataset.manePlayerScope;
-      render();
-      return;
-    }
-    if (btn.dataset.manePlayerDiv) {
-      state.manePlayerDiv = btn.dataset.manePlayerDiv;
       render();
       return;
     }
@@ -8114,14 +5777,10 @@ document.addEventListener('click', async (ev) => {
         let text;
         if (isEn(lang)) {
           const res10Text = item.mode === 'flashback' && item.resonanceTen ? ' | All P0 R10' : '';
-          text = item.mode === 'mane'
-            ? `[Reverse: 1999 · Mane's Bulletin] ${rankPrefix} ${item.title} (${item.subtitle}) | Timekeeper: ${item.player} | Main DPS: ${item.carry} | Lineup: ${teamText}${psyText}${resText} | Score: ${formatScore(item.score, lang)} | ${link}`
-            : `[Reverse: 1999 · Focused Flashback] ${rankPrefix} ${item.title} (${item.subtitle}${res10Text}) | Timekeeper: ${item.player} | Main DPS: ${item.carry} | Lineup: ${teamText}${psyText}${resText} | Clear: ${formatRounds(item.rounds, lang)} | ${link}`;
+            text = `[Reverse: 1999 · Focused Flashback] ${rankPrefix} ${item.title} (${item.subtitle}${res10Text}) | Timekeeper: ${item.player} | Main DPS: ${item.carry} | Lineup: ${teamText}${psyText}${resText} | Clear: ${formatRounds(item.rounds, lang)} | ${link}`;
         } else {
           const res10Text = item.mode === 'flashback' && item.resonanceTen ? '｜全0塑·共鸣10' : '';
-          text = item.mode === 'mane'
-            ? `【重返未来：1999 鬃毛邮报】${rankPrefix} ${item.title}（${item.subtitle}）｜调查员：${item.player}｜主C：${item.carry}｜阵容：${teamText}${psyText}${resText}｜积分：${formatScore(item.score, lang)}｜${link}`
-            : `【重返未来：1999 焦点闪回】${rankPrefix} ${item.title}（${item.subtitle}${res10Text}）｜玩家：${item.player}｜主C：${item.carry}｜阵容：${teamText}${psyText}${resText}｜成绩：${item.rounds} 回合｜${link}`;
+            text = `【重返未来：1999 焦点闪回】${rankPrefix} ${item.title}（${item.subtitle}${res10Text}）｜玩家：${item.player}｜主C：${item.carry}｜阵容：${teamText}${psyText}${resText}｜成绩：${item.rounds} 回合｜${link}`;
         }
         await copyText(text);
         toast(t('posterCopiedText'));
@@ -8229,30 +5888,13 @@ document.addEventListener('click', async (ev) => {
       await syncLiveArchive();
       return;
     }
-    if (action === 'export-offline-excel') {
-      await exportOfflineExcel();
-      return;
-    }
     if (action === 'toggle-mobile-filter') {
       state.mobileFilterOpen = !state.mobileFilterOpen;
       render();
       return;
     }
-    if (action === 'toggle-mane-mech') {
-      state.maneMechOpen = !state.maneMechOpen;
-      render();
-      return;
-    }
     if (action === 'toggle-fb-mech') {
       state.fbMechOpen = !state.fbMechOpen;
-      render();
-      return;
-    }
-    if (action === 'reset-mane-filter') {
-      state.maneRoleMode = 'carry';
-      state.maneCarry = '';
-      state.maneAfflatus = '';
-      state.maneQuery = '';
       render();
       return;
     }
@@ -8282,16 +5924,14 @@ document.addEventListener('click', async (ev) => {
     if (action === 'close-char-picker') { closeCharPicker(); return; }
     if (action === 'close-psy-picker') { closePsychubePicker(); return; }
     if (action === 'close-modal') { closeModal(); return; }
-    if (btn.dataset.clearDraft) {
-      const board = btn.dataset.clearDraft;
-      clearSubmitDraft(board);
-      if (board === 'mane') openManeSubmitModal();
-      else if (board === 'flashback') openFbSubmitModal();
+    if (btn.dataset.clearDraft === 'flashback') {
+      clearSubmitDraft('flashback');
+      openFbSubmitModal();
       toast(L('Draft cleared.', '已清空未提交草稿。'));
       return;
     }
-    if (action === 'my-submissions' || btn.dataset.progressBoard) {
-      await openMySubmissions(btn.dataset.progressBoard || state.mode);
+    if (action === 'my-submissions') {
+      await openMySubmissions();
       return;
     }
     if (action === 'refresh') {
@@ -8306,36 +5946,8 @@ document.addEventListener('click', async (ev) => {
       }
       return;
     }
-    if (action === 'refresh-mane-daily') {
-      if (isOfflineSandboxMode() && state.dataSource === 'offline') {
-        await ensureOfflineSnapshot();
-        hydrateFromOfflineSnapshot();
-      } else {
-        await Promise.all([
-          ensureDataSlice('maneCore', { force: true, silentRender: true }),
-          ensureDataSlice('maneDaily', { force: true, silentRender: true })
-        ]);
-      }
-      render();
-      toast(t('toastRefreshed'));
-      return;
-    }
-    if (action === 'switch-to-mane' || action === 'switch-to-mane-submit') {
-      closeModal();
-      state.mode = 'mane';
-      state.manePage = 'scores';
-      const rerunMaps = activeManeMaps('rerun');
-      state.maneSection = rerunMaps.length ? 'rerun' : 'new';
-      const targetMaps = activeManeMaps(state.maneSection);
-      if (!targetMaps.some((m) => m.id === state.maneMapId)) state.maneMapId = targetMaps[0]?.id || '';
-      render();
-      await ensureActiveViewData();
-      if (action === 'switch-to-mane-submit') openManeSubmitModal();
-      return;
-    }
     if (action === 'open-submit' || btn.id === 'submitBtn') {
-      if (state.mode === 'mane') openManeSubmitModal();
-      else openFbSubmitModal();
+      openFbSubmitModal();
       return;
     }
     if (btn.id === 'accountBtn') {
@@ -8352,99 +5964,16 @@ document.addEventListener('click', async (ev) => {
       return;
     }
     if (btn.id === 'adminCenterBtn' || action === 'open-admin') {
-      if (state.mode === 'mane') await openManeAdmin('pending');
-      else await openFbAdmin('pending');
+      await openFbAdmin('pending');
       return;
     }
 
     if (!state.isAdmin || !sb) return;
 
-    // Admin actions (Mane)
-    if (btn.dataset.maneAdmin) { await openManeAdmin(btn.dataset.maneAdmin); return; }
-    if (btn.dataset.maneExport) { openManeExport(btn.dataset.maneExport); return; }
-    if (btn.dataset.maneExportMaps) {
-      for (const input of btn.closest('form').querySelectorAll('input[name="map"]')) {
-        input.checked = btn.dataset.maneExportMaps === 'all';
-      }
-      return;
-    }
-    if (action === 'mane-maps-admin') { await openManeMapsAdmin(); return; }
-    if (btn.dataset.maneProof || btn.dataset.fbProof) {
+    if (btn.dataset.fbProof) {
       await showReviewProof(btn);
       return;
     }
-    if (btn.dataset.maneEdit) {
-      const lang = getLang();
-      const row = await checked(sb.from('mane_entries').select('*').eq('id', btn.dataset.maneEdit).single());
-      const maps = await checked(sb.from('mane_maps').select('*').order('position'));
-      const builds = extractRecordBuilds(row);
-      resetModalBuildState(row.team, row.carry, builds.psychubes, builds.resonanceCodes);
-      openModal(`
-        <h2>${esc(t('editRecordTitle', {}, lang))}</h2>
-        <form id="maneEditForm" data-id="${esc(row.id)}" data-revision="${esc(row.updated_at)}" data-status="${esc(row.status)}">
-          ${maneScoreFieldsHtml(row, maps, lang)}
-          <div class="form-actions">
-            <button type="button" class="outline-btn" data-mane-admin="${esc(row.status)}">${esc(t('btnCancel', {}, lang))}</button>
-            <button type="submit" class="copper-btn">${esc(t('btnSaveChanges', {}, lang))}</button>
-          </div>
-        </form>`, true);
-      return;
-    }
-    if (btn.dataset.maneDecision) {
-      const lang = getLang();
-      const card = btn.closest('.review-card');
-      const { entry, revision, status } = card.dataset;
-      const dec = btn.dataset.maneDecision;
-      if (dec === 'rejected') {
-        showRejectionForm(btn, async (reason) => {
-          const updated = await checked(sb.from('mane_entries').update({ status: 'rejected', review_note: reason })
-            .eq('id', entry).eq('updated_at', revision).select('id'));
-          if (!updated.length) throw new Error(L('Record was modified by another moderator. Refresh and retry.', '该成绩已被其他管理员修改，请重新打开。', lang));
-          await finishReview(dialog, 'mane', status, L('Submission rejected.', '投稿已拒绝。', lang), { card });
-        }, lang);
-        return;
-      }
-      if (dec === 'removed' && !window.confirm(L('Remove this approved record?', '确定撤下这条鬃毛成绩？', lang))) return;
-      btn.disabled = true;
-      try {
-        const updated = await checked(sb.from('mane_entries').update({ status: dec }).eq('id', entry).eq('updated_at', revision).select('id'));
-        if (!updated.length) throw new Error(L('Record was modified by another moderator.', '该成绩已被其他管理员修改，请重新打开。', lang));
-        await finishReview(dialog, 'mane', status, t('toastSaved', {}, lang), { card, changedRankings: true });
-      } finally {
-        btn.disabled = false;
-      }
-      return;
-    }
-    if (action === 'mane-reopen') {
-      const { entry, revision } = btn.closest('.review-card').dataset;
-      await checked(sb.rpc('reopen_rejected_result', { p_board: 'mane', p_id: entry, p_updated_at: revision }));
-      await openManeAdmin('pending');
-      toast(L('Reopened to pending queue.', '已退回待审核。'));
-      return;
-    }
-    if (action === 'mane-delete-rejected') {
-      const card = btn.closest('.review-card');
-      if (!window.confirm(L('Delete this rejected record?', '确定删除这条已拒绝的成绩？'))) return;
-      await checked(sb.rpc('mane_archive_rejected', { p_id: card.dataset.entry, p_updated_at: card.dataset.revision }));
-      await openManeAdmin('rejected');
-      toast(L('Rejected record deleted.', '已删除该条拒绝记录。'));
-      return;
-    }
-    if (btn.dataset.toggleManeMap) {
-      const active = btn.dataset.active === 'true';
-      if (active && !window.confirm(L('Hide this boss and its public board?', '隐藏此地图及其公开榜单？'))) return;
-      try {
-        await checked(sb.from('mane_maps').update({ active: !active }).eq('id', btn.dataset.toggleManeMap));
-      } catch (err) {
-        if (err.code === '23503') throw new Error(L('Replace this boss in the current three before hiding it.', '请先在总分榜选图中替换这张地图，再隐藏它。'));
-        throw err;
-      }
-      await loadAllData();
-      await openManeMapsAdmin();
-      toast(t('toastSaved'));
-      return;
-    }
-
     // Admin actions (Flashback)
     if (action === 'fb-admin-open') { await openFbAdmin('pending'); return; }
     if (btn.dataset.fbAdmin) { await openFbAdmin(btn.dataset.fbAdmin); return; }
@@ -8544,9 +6073,7 @@ document.addEventListener('click', async (ev) => {
 
 document.addEventListener('change', (ev) => {
   const target = ev.target;
-  if (target.dataset.maneDaily) { state.maneDaily[target.dataset.maneDaily] = target.value; render(); }
-  else if (target.id === 'maneCarrySelect') { state.maneCarry = target.value; render(); }
-  else if (target.id === 'fbVersionSelect') {
+  if (target.id === 'fbVersionSelect') {
     state.fbVersionId = target.value;
     state.fbStageId = standardStages(state.fbVersionId)[0]?.id || '';
     state.fbCarry = '';
@@ -8569,15 +6096,14 @@ document.addEventListener('change', (ev) => {
     if (box) box.hidden = !isZero;
     if (cb) { cb.disabled = !isZero; if (!isZero) cb.checked = false; }
   }
-  const draftForm = target.closest?.('#maneSubmitForm, #fbSubmitForm');
+  const draftForm = target.closest?.('#fbSubmitForm');
   if (draftForm && target.type !== 'file') saveSubmitDraftFromForm(draftForm);
 });
 
 function rerenderKeepingSearchFocus(inputId, nextValue, pos) {
   const sx = window.scrollX;
   const sy = window.scrollY;
-  if (inputId === 'maneSearchInput') state.maneQuery = nextValue;
-  else state.fbQuery = nextValue;
+  state.fbQuery = nextValue;
   render();
   const el = document.getElementById(inputId);
   if (el) {
@@ -8591,15 +6117,12 @@ function rerenderKeepingSearchFocus(inputId, nextValue, pos) {
 
 document.addEventListener('input', (ev) => {
   const target = ev.target;
-  if (target.id === 'maneSearchInput') {
-    if (ev.isComposing || state.maneQuery === target.value) return;
-    rerenderKeepingSearchFocus('maneSearchInput', target.value, target.selectionStart);
-  } else if (target.id === 'fbSearchInput') {
+  if (target.id === 'fbSearchInput') {
     if (ev.isComposing || state.fbQuery === target.value) return;
     rerenderKeepingSearchFocus('fbSearchInput', target.value, target.selectionStart);
   } else if (target.dataset?.resSlot !== undefined) {
     modalBuildState.resonanceCodes[Number(target.dataset.resSlot)] = target.value;
-    const sf = target.closest?.('#maneSubmitForm, #fbSubmitForm');
+    const sf = target.closest?.('#fbSubmitForm');
     if (sf) saveSubmitDraftFromForm(sf);
   } else if (target.id === 'charPickerSearch') {
     if (!ev.isComposing && charPickerState.query !== target.value) {
@@ -8612,7 +6135,7 @@ document.addEventListener('input', (ev) => {
       refreshPsychubePickerResults();
     }
   } else {
-    const draftForm = target.closest?.('#maneSubmitForm, #fbSubmitForm');
+    const draftForm = target.closest?.('#fbSubmitForm');
     if (draftForm && target.type !== 'file') saveSubmitDraftFromForm(draftForm);
   }
 });
@@ -8625,8 +6148,6 @@ document.addEventListener('compositionend', (ev) => {
   } else if (input.id === 'psyPickerSearch' && psyPickerState.query !== input.value) {
     psyPickerState.query = input.value;
     refreshPsychubePickerResults();
-  } else if (input.id === 'maneSearchInput' && state.maneQuery !== input.value) {
-    rerenderKeepingSearchFocus('maneSearchInput', input.value, input.selectionStart);
   } else if (input.id === 'fbSearchInput' && state.fbQuery !== input.value) {
     rerenderKeepingSearchFocus('fbSearchInput', input.value, input.selectionStart);
   }
@@ -8642,39 +6163,7 @@ document.addEventListener('submit', async (ev) => {
   if (submitBtn) submitBtn.disabled = true;
 
   try {
-    if (form.id === 'maneSubmitForm') {
-      await handleManeSubmit(form);
-    } else if (form.id === 'maneExportForm') {
-      await submitManeExport(form);
-    } else if (form.id === 'maneEditForm' && state.isAdmin && sb) {
-      const patch = readManeFields(new FormData(form), { forEdit: true });
-      let updated;
-      try {
-        updated = await checked(sb.from('mane_entries').update(patch).eq('id', form.dataset.id).eq('updated_at', form.dataset.revision).select('id'));
-      } catch (err) {
-        if (isMissingBuildColumnError(err)) {
-          throw new Error(L('Database has not enabled Psychube/Resonance columns yet.', '线上数据库尚未添加心相/共鸣码存储列，请先运行配套迁移 SQL。'));
-        }
-        throw err;
-      }
-      if (!updated.length) throw new Error(L('Record was updated by another moderator.', '成绩已被其他管理员更新，请重新打开。'));
-      await finishReview(dialog, 'mane', form.dataset.status, t('toastSaved'), {
-        changedRankings: form.dataset.status === 'approved'
-      });
-    } else if (form.id === 'maneTotalMapsForm' && state.isAdmin && sb) {
-      await saveManeTotalMaps(form);
-    } else if (form.id === 'maneMapForm' && state.isAdmin && sb) {
-      const fd = new FormData(form);
-      await checked(sb.from('mane_maps').insert({
-        name: String(fd.get('name')).trim(),
-        edition: String(fd.get('edition')).trim(),
-        section: String(fd.get('section')),
-        position: Number(fd.get('position'))
-      }));
-      await loadAllData();
-      await openManeMapsAdmin();
-      toast(t('toastSaved'));
-    } else if (form.id === 'fbGuestForm') {
+    if (form.id === 'fbGuestForm') {
       const name = String(new FormData(form).get('name') || '').trim();
       if (name.length < 2 || name.length > 24) throw new Error(t('errPlayerRequired'));
       startingGuest = true;
